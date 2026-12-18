@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">WristMind</string>
+    <string name="placeholder_title">WristMind</string>
+    <string name="placeholder_subtitle">腕上轻助手就绪</string>
+    <string name="nav_chat">对话</string>
+    <string name="nav_history">历史</string>
+    <string name="nav_settings">设置</string>
+    <string name="nav_lan_config">局域网配置</string>
+    <string name="action_input">输入</string>
+    <string name="action_send">发送</string>
+    <string name="action_stop">停止</string>
+    <string name="action_new_chat">新对话</string>
+    <string name="action_cancel">取消</string>
+    <string name="action_confirm">确认</string>
+</resources>
