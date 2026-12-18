@@ -13,18 +13,20 @@ class ManifestSmokeTest {
 
     private val androidNs = "http://schemas.android.com/apk/res/android"
 
-    private fun loadManifestDocument() = DocumentBuilderFactory.newInstance().apply {
-        isNamespaceAware = true
-    }.newDocumentBuilder().parse(resolveManifestFile())
-
-    private fun resolveManifestFile(): File {
+    private fun resolveProjectFile(relativePath: String): File {
         val candidates = listOf(
-            File("src/main/AndroidManifest.xml"),
-            File("app/src/main/AndroidManifest.xml")
+            File(relativePath),
+            File("app/$relativePath")
         )
         return candidates.firstOrNull { it.exists() }
-            ?: error("Could not locate AndroidManifest.xml from ${File(".").absolutePath}")
+            ?: error("Could not locate $relativePath from ${File(".").absolutePath}")
     }
+
+    private fun parseXml(relativePath: String) = DocumentBuilderFactory.newInstance().apply {
+        isNamespaceAware = true
+    }.newDocumentBuilder().parse(resolveProjectFile(relativePath))
+
+    private fun loadManifestDocument() = parseXml("src/main/AndroidManifest.xml")
 
     private fun Element.androidAttr(localName: String): String? =
         getAttributeNS(androidNs, localName).takeIf { it.isNotEmpty() }
@@ -77,6 +79,18 @@ class ManifestSmokeTest {
         assertFalse(
             "No WAKE_LOCK permission allowed",
             declaredPermissions.contains("android.permission.WAKE_LOCK")
+        )
+    }
+
+    @Test
+    fun networkSecurityConfig_permitsCleartextForLanAndCustomProxyEndpoints() {
+        val doc = parseXml("src/main/res/xml/network_security_config.xml")
+        val baseConfigs = elementsByTag(doc, "base-config")
+        assertEquals("Expected single <base-config>", 1, baseConfigs.size)
+        assertEquals(
+            "base-config must permit cleartext traffic for arbitrary RFC1918 LAN IPs and custom proxies",
+            "true",
+            baseConfigs.single().getAttribute("cleartextTrafficPermitted")
         )
     }
 }
