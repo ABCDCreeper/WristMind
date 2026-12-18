@@ -6,3 +6,6 @@ build/
 app/build/
 *.iml
 .idea/
+*.jks
+*.keystore
+keystore.properties
