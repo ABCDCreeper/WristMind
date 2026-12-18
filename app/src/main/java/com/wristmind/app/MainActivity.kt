@@ -68,6 +68,17 @@ class MainActivity : ComponentActivity() {
                     timeText = {}
                 ) {
                     val navController = rememberSwipeDismissableNavController()
+                    fun startNewChatAndOpenInput() {
+                        mainViewModel.newConversation()
+                        if (mainViewModel.activeModel.value != null) {
+                            navController.navigate(Routes.INPUT) {
+                                popUpTo(Routes.CHAT) { inclusive = false }
+                                launchSingleTop = true
+                            }
+                        } else {
+                            navController.popBackStack(Routes.CHAT, inclusive = false)
+                        }
+                    }
                     SwipeDismissableNavHost(
                         navController = navController,
                         startDestination = Routes.CHAT
@@ -81,6 +92,7 @@ class MainActivity : ComponentActivity() {
                                 onNavigateHistory = {
                                     navController.navigate(Routes.HISTORY) { launchSingleTop = true }
                                 },
+                                onNewChat = ::startNewChatAndOpenInput,
                                 onNavigateSettings = {
                                     navController.navigate(Routes.SETTINGS) { launchSingleTop = true }
                                 },
@@ -104,10 +116,7 @@ class MainActivity : ComponentActivity() {
                                     mainViewModel.selectConversation(id)
                                     navController.popBackStack(Routes.CHAT, inclusive = false)
                                 },
-                                onNewChat = {
-                                    mainViewModel.newConversation()
-                                    navController.popBackStack(Routes.CHAT, inclusive = false)
-                                }
+                                onNewChat = ::startNewChatAndOpenInput
                             )
                         }
                         composable(Routes.SETTINGS) {

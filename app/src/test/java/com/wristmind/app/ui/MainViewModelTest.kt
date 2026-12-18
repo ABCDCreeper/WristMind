@@ -527,6 +527,47 @@ class MainViewModelTest {
         assertFalse(vm.keepScreenOn.value)
     }
 
+    @Test
+    fun newConversation_resetsActiveConversationAndCreatesDistinctConversationOnNextSend() = runBlocking {
+        configureModel()
+        val vm = createViewModel()
+        server.enqueue(
+            sseBody(
+                """{"choices":[{"delta":{"content":"第一段回复。"},"finish_reason":"stop"}]}"""
+            )
+        )
+        server.enqueue(
+            sseBody(
+                """{"choices":[{"delta":{"content":"第二段回复。"},"finish_reason":"stop"}]}"""
+            )
+        )
+
+        vm.sendMessage("第一条消息")
+        waitUntil {
+            !vm.isGenerating.value &&
+                vm.activeConversationId.value != null &&
+                vm.persistedMessages.value.any { it.role == ContextWindowBuilder.ROLE_ASSISTANT }
+        }
+        val firstId = vm.activeConversationId.value!!
+        assertEquals(2, fakeDao.getMessagesOnce(firstId).size)
+
+        vm.newConversation()
+        assertNull(vm.activeConversationId.value)
+        assertEquals(0, vm.persistedMessages.value.size)
+
+        vm.sendMessage("新对话消息")
+        waitUntil {
+            !vm.isGenerating.value &&
+                vm.activeConversationId.value != null &&
+                vm.persistedMessages.value.any { it.role == ContextWindowBuilder.ROLE_ASSISTANT }
+        }
+        val secondId = vm.activeConversationId.value!!
+        assertTrue(firstId != secondId)
+        assertEquals(2, fakeDao.getMessagesOnce(firstId).size)
+        assertEquals(2, fakeDao.getMessagesOnce(secondId).size)
+        assertEquals(2, vm.conversations.value.size)
+    }
+
     private class InMemoryChatDao : ChatDao {
         private val conversationsState = MutableStateFlow<List<ConversationEntity>>(emptyList())
         private val messagesState = MutableStateFlow<List<MessageEntity>>(emptyList())

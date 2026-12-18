@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,7 +24,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -43,6 +44,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -307,45 +309,29 @@ fun AdaptiveWatchStaticScaffold(
             start = horizontalPadding,
             end = horizontalPadding,
             top = 28.dp,
-            bottom = if (roundEdgeButton != null) 4.dp else 22.dp
+            bottom = if (roundEdgeButton != null) 54.dp else 22.dp
         )
-        if (roundEdgeButton != null) {
-            val dummyListState = rememberLazyListState()
-            ScreenScaffold(
-                scrollState = dummyListState,
-                edgeButton = roundEdgeButton,
-                modifier = modifier
-                    .fillMaxSize()
-                    .background(WristMindColors.Background),
-                contentPadding = padding,
-                timeText = {
-                    TimeText { time -> timeTextCurvedText(time) }
-                }
-            ) { innerPadding ->
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                ) {
-                    content(true)
-                }
+        ScreenScaffold(
+            modifier = modifier
+                .fillMaxSize()
+                .background(WristMindColors.Background),
+            contentPadding = padding,
+            timeText = {
+                TimeText { time -> timeTextCurvedText(time) }
             }
-        } else {
-            ScreenScaffold(
-                modifier = modifier
-                    .fillMaxSize()
-                    .background(WristMindColors.Background),
-                contentPadding = padding,
-                timeText = {
-                    TimeText { time -> timeTextCurvedText(time) }
-                }
-            ) { innerPadding ->
+        ) { innerPadding ->
+            Box(modifier = Modifier.fillMaxSize()) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(innerPadding)
                 ) {
                     content(true)
+                }
+                if (roundEdgeButton != null) {
+                    Box(modifier = Modifier.align(Alignment.BottomCenter)) {
+                        roundEdgeButton()
+                    }
                 }
             }
         }
@@ -398,6 +384,7 @@ fun AdaptiveWatchListScaffold(
     modifier: Modifier = Modifier,
     rectTopBar: (@Composable () -> Unit)? = null,
     roundEdgeButton: (@Composable BoxScope.() -> Unit)? = null,
+    pinRoundEdgeButton: Boolean = false,
     rectBottomBar: (@Composable () -> Unit)? = null,
     overlayContent: (@Composable BoxScope.(PaddingValues) -> Unit)? = null,
     verticalArrangement: Arrangement.Vertical = Arrangement.spacedBy(8.dp),
@@ -413,7 +400,50 @@ fun AdaptiveWatchListScaffold(
             top = 34.dp,
             bottom = if (roundEdgeButton != null) 10.dp else 36.dp
         )
-        if (roundEdgeButton != null) {
+        if (roundEdgeButton != null && pinRoundEdgeButton) {
+            val layoutDirection = LocalLayoutDirection.current
+            ScreenScaffold(
+                scrollState = listState,
+                modifier = modifier
+                    .fillMaxSize()
+                    .background(WristMindColors.Background),
+                contentPadding = roundBasePadding,
+                timeText = {
+                    TimeText { time ->
+                        timeTextCurvedText(time)
+                    }
+                },
+                scrollIndicator = {
+                    ScrollIndicator(
+                        state = listState,
+                        modifier = Modifier.align(Alignment.CenterEnd)
+                    )
+                }
+            ) { innerPadding ->
+                val listPadding = PaddingValues(
+                    start = innerPadding.calculateStartPadding(layoutDirection),
+                    end = innerPadding.calculateEndPadding(layoutDirection),
+                    top = innerPadding.calculateTopPadding(),
+                    bottom = innerPadding.calculateBottomPadding() + 58.dp
+                )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .watchRotaryScroll(listState),
+                        contentPadding = listPadding,
+                        verticalArrangement = verticalArrangement
+                    ) {
+                        content(true)
+                    }
+                    overlayContent?.invoke(this, listPadding)
+                    Box(modifier = Modifier.align(Alignment.BottomCenter)) {
+                        roundEdgeButton()
+                    }
+                }
+            }
+        } else if (roundEdgeButton != null) {
             ScreenScaffold(
                 scrollState = listState,
                 edgeButton = roundEdgeButton,

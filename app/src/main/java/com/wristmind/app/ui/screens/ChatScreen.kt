@@ -94,6 +94,7 @@ fun ChatScreen(
     viewModel: MainViewModel,
     onNavigateInput: () -> Unit,
     onNavigateHistory: () -> Unit,
+    onNewChat: () -> Unit,
     onNavigateSettings: () -> Unit,
     onNavigateLanConfig: () -> Unit
 ) {
@@ -134,7 +135,7 @@ fun ChatScreen(
             onDismissBanner = viewModel::dismissChatBanner,
             onNavigateInput = onNavigateInput,
             onNavigateHistory = onNavigateHistory,
-            onNewChat = viewModel::newConversation,
+            onNewChat = onNewChat,
             onNavigateSettings = onNavigateSettings,
             onNavigateLanConfig = onNavigateLanConfig,
             onImportLocalJson = viewModel::importLocalJsonFile
@@ -186,7 +187,7 @@ fun ChatScreen(
         if (totalItems > 0) {
             programmaticScroll = true
             try {
-                listState.scrollToItem(totalItems - 1)
+                listState.scrollToItem(totalItems - 1, scrollOffset = Int.MAX_VALUE)
             } finally {
                 programmaticScroll = false
             }
@@ -202,7 +203,7 @@ fun ChatScreen(
                 agentEnabled = config.agentEnabled,
                 onModelClick = onNavigateSettings,
                 onHistoryClick = onNavigateHistory,
-                onNewChatClick = viewModel::newConversation,
+                onNewChatClick = onNewChat,
                 onSettingsClick = onNavigateSettings
             )
         },
@@ -218,6 +219,7 @@ fun ChatScreen(
                 }
             )
         },
+        pinRoundEdgeButton = isGenerating,
         rectBottomBar = {
             WatchPrimaryPillButton(
                 label = stringResource(if (isGenerating) R.string.action_stop else R.string.action_input),
@@ -276,7 +278,7 @@ fun ChatScreen(
                     agentEnabled = config.agentEnabled,
                     onModelClick = onNavigateSettings,
                     onHistoryClick = onNavigateHistory,
-                    onNewChatClick = viewModel::newConversation,
+                    onNewChatClick = onNewChat,
                     onSettingsClick = onNavigateSettings
                 )
             }
@@ -378,7 +380,7 @@ fun ChatScreen(
                     )
                     WatchCircleIconButton(
                         size = 34.dp,
-                        onClick = viewModel::newConversation,
+                        onClick = onNewChat,
                         icon = { NewChatIcon(size = 14.dp) }
                     )
                     WatchCircleIconButton(

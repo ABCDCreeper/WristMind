@@ -71,6 +71,7 @@ fun HistoryScreen(
                 onClick = onNewChat
             )
         },
+        pinRoundEdgeButton = conversations.isEmpty(),
         rectBottomBar = {
             WatchPrimaryPillButton(
                 label = stringResource(R.string.action_new_chat),
