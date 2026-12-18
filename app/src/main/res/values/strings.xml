@@ -3,14 +3,65 @@
     <string name="app_name">WristMind</string>
     <string name="placeholder_title">WristMind</string>
     <string name="placeholder_subtitle">腕上轻助手就绪</string>
+
     <string name="nav_chat">对话</string>
     <string name="nav_history">历史</string>
     <string name="nav_settings">设置</string>
     <string name="nav_lan_config">局域网配置</string>
+
     <string name="action_input">输入</string>
     <string name="action_send">发送</string>
     <string name="action_stop">停止</string>
     <string name="action_new_chat">新对话</string>
     <string name="action_cancel">取消</string>
     <string name="action_confirm">确认</string>
+    <string name="action_delete">删除</string>
+    <string name="action_clear">清空</string>
+    <string name="action_retry">重试</string>
+
+    <string name="model_unconfigured">未配置模型</string>
+    <string name="welcome_title">WristMind</string>
+    <string name="welcome_need_config">先配置模型即可开始对话</string>
+    <string name="welcome_ready_hint">点下方「输入」提问</string>
+
+    <string name="input_placeholder">输入问题…</string>
+    <string name="input_title">写消息</string>
+    <string name="agent_on">Agent 开</string>
+    <string name="agent_off">Agent 关</string>
+
+    <string name="thinking_title">思考过程</string>
+    <string name="thinking_streaming">思考中…</string>
+    <string name="partial_badge">已停止 · 部分回答</string>
+
+    <string name="tool_web_search">🔍 搜索</string>
+    <string name="tool_calculate">🧮 计算</string>
+    <string name="tool_fetch_webpage">📄 读网页</string>
+    <string name="tool_get_time">🕒 时间</string>
+
+    <string name="history_title">历史会话</string>
+    <string name="history_empty">暂无历史对话</string>
+    <string name="history_delete_prompt">确认删除？</string>
+
+    <string name="settings_title">设置</string>
+    <string name="settings_model_section">切换模型</string>
+    <string name="settings_no_models">尚未配置模型</string>
+    <string name="settings_agent_title">Agent 模式</string>
+    <string name="settings_agent_desc">启用联网与工具调用</string>
+    <string name="settings_tools_section">工具开关</string>
+    <string name="settings_font_section">字体大小</string>
+    <string name="font_small">小</string>
+    <string name="font_medium">中</string>
+    <string name="font_large">大</string>
+    <string name="settings_import_json">导入本地 JSON</string>
+    <string name="settings_import_path_hint">路径: wristmind-config.json</string>
+    <string name="settings_clear_history">清空历史</string>
+    <string name="settings_clear_confirm">确认清空全部对话？</string>
+
+    <string name="lan_title">局域网配置</string>
+    <string name="lan_no_wifi">未连接 Wi-Fi</string>
+    <string name="lan_no_wifi_hint">请连接 Wi-Fi 后重试，或使用设置页导入本地 JSON</string>
+    <string name="lan_redetect">重新检测</string>
+    <string name="lan_pin_label">PIN</string>
+    <string name="lan_tap_zoom">点二维码放大</string>
+    <string name="lan_tap_shrink">点此缩小</string>
 </resources>

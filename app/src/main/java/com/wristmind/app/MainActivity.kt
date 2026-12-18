@@ -1,67 +1,136 @@
 package com.wristmind.app
 
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
-import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.Text
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.wear.compose.material3.AppScaffold
+import androidx.wear.compose.navigation.SwipeDismissableNavHost
+import androidx.wear.compose.navigation.composable
+import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
+import com.wristmind.app.ui.MainViewModel
+import com.wristmind.app.ui.screens.ChatScreen
+import com.wristmind.app.ui.screens.ComposeInputScreen
+import com.wristmind.app.ui.screens.HistoryScreen
+import com.wristmind.app.ui.screens.LanConfigScreen
+import com.wristmind.app.ui.screens.SettingsScreen
+import com.wristmind.app.ui.theme.WristMindColors
+import com.wristmind.app.ui.theme.WristMindTheme
 
-/**
- * Main launcher activity hosting WristMind Wear Compose Material 3 UI.
- */
-class MainActivity : ComponentActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        setContent {
-            WristMindPlaceholderApp()
-        }
-    }
+object Routes {
+    const val CHAT = "chat"
+    const val INPUT = "input"
+    const val HISTORY = "history"
+    const val SETTINGS = "settings"
+    const val LAN_CONFIG = "lan_config"
 }
 
-@Composable
-private fun WristMindPlaceholderApp() {
-    val isRound = LocalConfiguration.current.isScreenRound
-    val horizontalPadding = if (isRound) 24.dp else 12.dp
+/**
+ * Main launcher activity hosting WristMind Wear Compose Material 3 UI,
+ * SwipeDismissable navigation, screen-on lifecycle, and onStop cancellation.
+ */
+class MainActivity : ComponentActivity() {
 
-    MaterialTheme {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black)
-                .padding(horizontal = horizontalPadding, vertical = 16.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = stringResource(R.string.placeholder_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color.White,
-                    textAlign = TextAlign.Center
-                )
-                Text(
-                    text = stringResource(R.string.placeholder_subtitle),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFF6EE7B7),
-                    textAlign = TextAlign.Center
-                )
+    private lateinit var mainViewModel: MainViewModel
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val app = application as WristMindApplication
+        mainViewModel = ViewModelProvider(
+            this,
+            MainViewModel.provideFactory(app)
+        )[MainViewModel::class.java]
+
+        setContent {
+            val config by mainViewModel.configFlow.collectAsStateWithLifecycle()
+            val keepScreenOn by mainViewModel.keepScreenOn.collectAsStateWithLifecycle()
+
+            DisposableEffect(keepScreenOn) {
+                if (keepScreenOn) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+                onDispose {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
             }
+
+            WristMindTheme(fontScale = config.fontScale) {
+                AppScaffold(
+                    containerColor = WristMindColors.Background,
+                    contentColor = WristMindColors.TextPrimary,
+                    timeText = {}
+                ) {
+                    val navController = rememberSwipeDismissableNavController()
+                    SwipeDismissableNavHost(
+                        navController = navController,
+                        startDestination = Routes.CHAT
+                    ) {
+                        composable(Routes.CHAT) {
+                            ChatScreen(
+                                viewModel = mainViewModel,
+                                onNavigateInput = {
+                                    navController.navigate(Routes.INPUT) { launchSingleTop = true }
+                                },
+                                onNavigateHistory = {
+                                    navController.navigate(Routes.HISTORY) { launchSingleTop = true }
+                                },
+                                onNavigateSettings = {
+                                    navController.navigate(Routes.SETTINGS) { launchSingleTop = true }
+                                },
+                                onNavigateLanConfig = {
+                                    navController.navigate(Routes.LAN_CONFIG) { launchSingleTop = true }
+                                }
+                            )
+                        }
+                        composable(Routes.INPUT) {
+                            ComposeInputScreen(
+                                viewModel = mainViewModel,
+                                onSubmitted = {
+                                    navController.popBackStack()
+                                }
+                            )
+                        }
+                        composable(Routes.HISTORY) {
+                            HistoryScreen(
+                                viewModel = mainViewModel,
+                                onSelectConversation = { id ->
+                                    mainViewModel.selectConversation(id)
+                                    navController.popBackStack()
+                                },
+                                onNewChat = {
+                                    mainViewModel.newConversation()
+                                    navController.popBackStack()
+                                }
+                            )
+                        }
+                        composable(Routes.SETTINGS) {
+                            SettingsScreen(
+                                viewModel = mainViewModel,
+                                onNavigateLanConfig = {
+                                    navController.navigate(Routes.LAN_CONFIG) { launchSingleTop = true }
+                                }
+                            )
+                        }
+                        composable(Routes.LAN_CONFIG) {
+                            LanConfigScreen(viewModel = mainViewModel)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (::mainViewModel.isInitialized && mainViewModel.isCurrentlyGenerating()) {
+            mainViewModel.stopGeneration()
         }
     }
 }

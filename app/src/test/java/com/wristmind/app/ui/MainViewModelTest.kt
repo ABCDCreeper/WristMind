@@ -1,0 +1,439 @@
+package com.wristmind.app.ui
+
+import com.wristmind.app.agent.AgentEngine
+import com.wristmind.app.agent.tools.CalculateTool
+import com.wristmind.app.agent.tools.ToolRegistry
+import com.wristmind.app.data.chat.ContextWindowBuilder
+import com.wristmind.app.data.config.AppConfig
+import com.wristmind.app.data.config.ConfigRepository
+import com.wristmind.app.data.config.FontScaleOption
+import com.wristmind.app.data.config.ModelConfig
+import com.wristmind.app.data.config.ProviderConfig
+import com.wristmind.app.data.config.SecretCipher
+import com.wristmind.app.data.db.ChatDao
+import com.wristmind.app.data.db.ConversationEntity
+import com.wristmind.app.data.db.MessageEntity
+import com.wristmind.app.lan.LanConfigServer
+import com.wristmind.app.lan.OpenAiModelTester
+import com.wristmind.app.network.OkHttpFactory
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class MainViewModelTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private val testDispatcher = UnconfinedTestDispatcher()
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
+    private lateinit var configRepo: ConfigRepository
+    private lateinit var fakeDao: InMemoryChatDao
+    private lateinit var server: MockWebServer
+    private lateinit var localImportDir: File
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(testDispatcher)
+        server = MockWebServer()
+        server.start()
+
+        val configFile = File(tempFolder.root, "config.json")
+        localImportDir = tempFolder.newFolder("external_files")
+
+        configRepo = ConfigRepository(
+            storageFile = configFile,
+            cipher = object : SecretCipher {
+                override fun encrypt(plain: String): String = plain
+                override fun decrypt(encoded: String): String = encoded
+            }
+        )
+        fakeDao = InMemoryChatDao()
+    }
+
+    @After
+    fun tearDown() {
+        server.shutdown()
+        Dispatchers.resetMain()
+    }
+
+    private fun configureModel(baseUrl: String = server.url("/v1").toString()) {
+        val model1 = ModelConfig(
+            id = "m1",
+            displayName = "TestGPT",
+            modelId = "gpt-test",
+            supportsTools = true
+        )
+        val model2 = ModelConfig(
+            id = "m2",
+            displayName = "BackupGPT",
+            modelId = "gpt-backup",
+            supportsTools = false
+        )
+        val provider = ProviderConfig(
+            id = "p1",
+            name = "TestProvider",
+            baseUrl = baseUrl,
+            apiKey = "sk-unit-test",
+            models = listOf(model1, model2)
+        )
+        configRepo.save(
+            AppConfig.default().copy(
+                providers = listOf(provider),
+                activeProviderId = "p1",
+                activeModelId = "m1"
+            )
+        )
+    }
+
+    private fun createViewModel(): MainViewModel {
+        val registry = ToolRegistry(listOf(CalculateTool()))
+        val engine = AgentEngine(
+            clientProvider = OkHttpFactory::clientFor,
+            toolRegistry = registry,
+            coalesceIntervalMs = 15L
+        )
+        return MainViewModel(
+            configRepository = configRepo,
+            chatDao = fakeDao,
+            agentEngine = engine,
+            localImportDir = localImportDir,
+            lanServerFactory = { onSynced ->
+                LanConfigServer(
+                    configRepository = configRepo,
+                    modelTester = OpenAiModelTester::test,
+                    onConfigSynced = onSynced
+                )
+            }
+        )
+    }
+
+    private fun sseBody(vararg chunks: String): MockResponse {
+        val body = buildString {
+            for (chunk in chunks) {
+                append("data: ").append(chunk).append("\n\n")
+            }
+            append("data: [DONE]\n\n")
+        }
+        return MockResponse()
+            .setResponseCode(200)
+            .addHeader("Content-Type", "text/event-stream")
+            .setBody(body)
+    }
+
+    private suspend fun waitUntil(timeoutMs: Long = 3_000L, predicate: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (predicate()) return
+            delay(15L)
+        }
+        assertTrue("Condition timed out after ${timeoutMs}ms", predicate())
+    }
+
+    @Test
+    fun sendMessage_doesNotDuplicateUserMessageAndKeepsToolTurnInMultiTurnHistory() = runBlocking {
+        configureModel()
+        val vm = createViewModel()
+
+        // Turn 1: model invokes calculate tool, then returns final text
+        server.enqueue(
+            sseBody(
+                """{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"calculate","arguments":"{\"expression\":\"6*7\"}"}}]},"finish_reason":"tool_calls"}]}"""
+            )
+        )
+        server.enqueue(
+            sseBody(
+                """{"choices":[{"delta":{"content":"结果是 42。"},"finish_reason":"stop"}]}"""
+            )
+        )
+        // Turn 2: follow-up message
+        server.enqueue(
+            sseBody(
+                """{"choices":[{"delta":{"content":"已收到追问。"},"finish_reason":"stop"}]}"""
+            )
+        )
+
+        vm.sendMessage("6乘以7是多少")
+
+        waitUntil {
+            !vm.isGenerating.value &&
+                vm.persistedMessages.value.any { it.role == ContextWindowBuilder.ROLE_ASSISTANT }
+        }
+
+        val req1 = json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        val msgs1 = req1["messages"]!!.jsonArray
+        assertEquals(1, msgs1.count { it.jsonObject["role"]?.jsonPrimitive?.content == "user" })
+        assertEquals("6乘以7是多少", msgs1.last().jsonObject["content"]?.jsonPrimitive?.content)
+
+        // Drain second request from Turn 1 (tool result -> final answer)
+        val req1AfterTool = server.takeRequest()
+        assertNotNull(req1AfterTool)
+
+        // Verify persisted messages: user + tool trace + assistant (toolCallsJson == null)
+        val afterTurn1 = vm.persistedMessages.value
+        assertEquals(3, afterTurn1.size)
+        assertEquals(ContextWindowBuilder.ROLE_USER, afterTurn1[0].role)
+        assertEquals(ContextWindowBuilder.ROLE_TOOL, afterTurn1[1].role)
+        assertEquals(ContextWindowBuilder.ROLE_ASSISTANT, afterTurn1[2].role)
+        assertNull(afterTurn1[2].toolCallsJson)
+        assertEquals("结果是 42。", afterTurn1[2].content)
+        assertFalse(afterTurn1[2].isPartial)
+        assertFalse(vm.keepScreenOn.value)
+
+        // Turn 2: ensure Turn 1 user + assistant are in history without duplicating Turn 2 user message
+        vm.sendMessage("继续")
+        waitUntil {
+            !vm.isGenerating.value &&
+                vm.persistedMessages.value.count { it.role == ContextWindowBuilder.ROLE_ASSISTANT } == 2
+        }
+
+        val req2 = json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        val msgs2 = req2["messages"]!!.jsonArray
+        val roles2 = msgs2.map { it.jsonObject["role"]?.jsonPrimitive?.content }
+        assertEquals(listOf("system", "user", "assistant", "user"), roles2)
+        assertEquals("继续", msgs2.last().jsonObject["content"]?.jsonPrimitive?.content)
+        assertFalse(vm.keepScreenOn.value)
+    }
+
+    @Test
+    fun conversationManagement_newSelectDeleteAndClearWork() = runBlocking {
+        configureModel()
+        val vm = createViewModel()
+
+        server.enqueue(sseBody("""{"choices":[{"delta":{"content":"第一轮回答"},"finish_reason":"stop"}]}"""))
+        vm.sendMessage("第一个问题")
+        waitUntil { !vm.isGenerating.value && vm.persistedMessages.value.size == 2 }
+        val conv1 = vm.activeConversationId.value!!
+
+        vm.newConversation()
+        assertNull(vm.activeConversationId.value)
+        assertTrue(vm.persistedMessages.value.isEmpty())
+
+        server.enqueue(sseBody("""{"choices":[{"delta":{"content":"第二轮回答"},"finish_reason":"stop"}]}"""))
+        vm.sendMessage("第二个问题")
+        waitUntil { !vm.isGenerating.value && vm.persistedMessages.value.size == 2 }
+        val conv2 = vm.activeConversationId.value!!
+        assertEquals(2, vm.conversations.value.size)
+
+        vm.selectConversation(conv1)
+        waitUntil { vm.persistedMessages.value.firstOrNull()?.content == "第一个问题" }
+
+        vm.deleteConversation(conv1)
+        waitUntil { vm.conversations.value.size == 1 }
+        assertNull(vm.activeConversationId.value)
+
+        vm.selectConversation(conv2)
+        waitUntil { vm.persistedMessages.value.firstOrNull()?.content == "第二个问题" }
+
+        vm.clearAllHistory()
+        waitUntil { vm.conversations.value.isEmpty() }
+        assertNull(vm.activeConversationId.value)
+    }
+
+    @Test
+    fun stopGeneration_duringToolCallRoundPersistsPartialContent() = runBlocking {
+        configureModel()
+        val vm = createViewModel()
+        val slowToolEntered = CountDownLatch(1)
+        val allowSlowToolFinish = CountDownLatch(1)
+
+        val slowRegistry = ToolRegistry(
+            listOf(
+                object : com.wristmind.app.agent.tools.AgentTool {
+                    override val name: String = "calculate"
+                    override val description: String = "slow test calc"
+                    override val parametersSchema = CalculateTool().parametersSchema
+                    override suspend fun execute(argumentsJson: kotlinx.serialization.json.JsonObject): com.wristmind.app.agent.tools.ToolExecutionResult {
+                        slowToolEntered.countDown()
+                        allowSlowToolFinish.await(3, TimeUnit.SECONDS)
+                        return com.wristmind.app.agent.tools.ToolExecutionResult("42")
+                    }
+                }
+            )
+        )
+        val engine = AgentEngine(
+            clientProvider = OkHttpFactory::clientFor,
+            toolRegistry = slowRegistry,
+            coalesceIntervalMs = 10L
+        )
+        val customVm = MainViewModel(
+            configRepository = configRepo,
+            chatDao = fakeDao,
+            agentEngine = engine,
+            localImportDir = localImportDir
+        )
+
+        server.enqueue(
+            sseBody(
+                """{"choices":[{"delta":{"content":"先算一下：","tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"calculate","arguments":"{\"expression\":\"1+1\"}"}}]},"finish_reason":"tool_calls"}]}"""
+            )
+        )
+
+        customVm.sendMessage("测试停止")
+
+        waitUntil { slowToolEntered.count == 0L && customVm.liveTurnState.value?.content?.contains("先算一下") == true }
+        assertTrue(customVm.keepScreenOn.value)
+
+        customVm.stopGeneration()
+        allowSlowToolFinish.countDown()
+
+        waitUntil {
+            !customVm.isGenerating.value &&
+                customVm.persistedMessages.value.any { it.role == ContextWindowBuilder.ROLE_ASSISTANT && it.isPartial }
+        }
+
+        val partialAssistant = customVm.persistedMessages.value.first {
+            it.role == ContextWindowBuilder.ROLE_ASSISTANT
+        }
+        assertTrue(partialAssistant.isPartial)
+        assertTrue(partialAssistant.content.contains("先算一下"))
+        assertFalse(customVm.keepScreenOn.value)
+    }
+
+    @Test
+    fun importLocalJsonFile_andSettingsMutationsWork() = runBlocking {
+        val vm = createViewModel()
+
+        // Missing file -> error banner mentioning wristmind-config.json
+        vm.importLocalJsonFile()
+        waitUntil { vm.importBanner.value != null }
+        assertTrue(vm.importBanner.value!!.isError)
+        assertTrue(vm.importBanner.value!!.message.contains(MainViewModel.LOCAL_CONFIG_FILENAME))
+
+        // Invalid JSON -> error banner
+        val target = File(localImportDir, MainViewModel.LOCAL_CONFIG_FILENAME)
+        target.writeText("{invalid", Charsets.UTF_8)
+        vm.importLocalJsonFile()
+        waitUntil { vm.importBanner.value?.message == "JSON 格式或字段无效" }
+        assertTrue(vm.importBanner.value!!.isError)
+
+        // Valid config JSON -> updates configFlow and activeModel
+        val exported = AppConfig.default().copy(
+            providers = listOf(
+                ProviderConfig(
+                    id = "p-imported",
+                    name = "DeepSeek",
+                    baseUrl = "https://api.deepseek.com/v1",
+                    apiKey = "sk-abc",
+                    models = listOf(
+                        ModelConfig(id = "m-chat", displayName = "DS-Chat", modelId = "deepseek-chat"),
+                        ModelConfig(id = "m-r1", displayName = "DS-R1", modelId = "deepseek-reasoner")
+                    )
+                )
+            ),
+            activeProviderId = "p-imported",
+            activeModelId = "m-chat"
+        )
+        target.writeText(json.encodeToString(AppConfig.serializer(), exported), Charsets.UTF_8)
+
+        vm.importLocalJsonFile()
+        waitUntil { vm.importBanner.value?.isError == false }
+        assertEquals("DS-Chat", vm.activeModel.value?.model?.displayName)
+        assertEquals(2, vm.allModels.value.size)
+
+        vm.selectModel("p-imported", "m-r1")
+        assertEquals("DS-R1", vm.activeModel.value?.model?.displayName)
+
+        vm.setFontScale(FontScaleOption.LARGE)
+        assertEquals(FontScaleOption.LARGE, vm.configFlow.value.fontScale)
+
+        vm.setAgentEnabled(false)
+        assertFalse(vm.configFlow.value.agentEnabled)
+
+        vm.updateToolToggles { it.copy(webSearch = false) }
+        assertFalse(vm.configFlow.value.toolToggles.webSearch)
+    }
+
+    @Test
+    fun lanServerLifecycle_togglesKeepScreenOnAndGeneratesQrMatrix() = runBlocking {
+        val vm = createViewModel()
+        assertFalse(vm.keepScreenOn.value)
+
+        vm.startLanServer("127.0.0.1")
+        waitUntil { vm.lanUiState.value.isRunning && vm.lanUiState.value.qrMatrix != null }
+
+        assertTrue(vm.keepScreenOn.value)
+        val session = vm.lanUiState.value.session!!
+        assertTrue(session.plainUrl.startsWith("http://127.0.0.1:"))
+        assertEquals(4, session.pin.length)
+
+        vm.stopLanServer()
+        waitUntil { !vm.lanUiState.value.isRunning }
+        assertFalse(vm.keepScreenOn.value)
+    }
+
+    private class InMemoryChatDao : ChatDao {
+        private val conversationsState = MutableStateFlow<List<ConversationEntity>>(emptyList())
+        private val messagesState = MutableStateFlow<List<MessageEntity>>(emptyList())
+
+        override fun observeConversations(): Flow<List<ConversationEntity>> =
+            conversationsState.map { list -> list.sortedByDescending { it.updatedAt } }
+
+        override fun observeMessages(conversationId: String): Flow<List<MessageEntity>> =
+            messagesState.map { list ->
+                list.filter { it.conversationId == conversationId }.sortedBy { it.createdAt }
+            }
+
+        override suspend fun getMessagesOnce(conversationId: String): List<MessageEntity> =
+            messagesState.value.filter { it.conversationId == conversationId }.sortedBy { it.createdAt }
+
+        override suspend fun upsertConversation(conversation: ConversationEntity) {
+            val current = conversationsState.value.toMutableList()
+            val idx = current.indexOfFirst { it.id == conversation.id }
+            if (idx >= 0) current[idx] = conversation else current.add(conversation)
+            conversationsState.value = current
+        }
+
+        override suspend fun insertMessage(message: MessageEntity) {
+            val current = messagesState.value.toMutableList()
+            val idx = current.indexOfFirst { it.id == message.id }
+            if (idx >= 0) current[idx] = message else current.add(message)
+            messagesState.value = current
+        }
+
+        override suspend fun updateMessage(message: MessageEntity) {
+            insertMessage(message)
+        }
+
+        override suspend fun deleteConversation(conversationId: String) {
+            conversationsState.value = conversationsState.value.filterNot { it.id == conversationId }
+            messagesState.value = messagesState.value.filterNot { it.conversationId == conversationId }
+        }
+
+        override suspend fun clearAll() {
+            conversationsState.value = emptyList()
+            messagesState.value = emptyList()
+        }
+    }
+}
