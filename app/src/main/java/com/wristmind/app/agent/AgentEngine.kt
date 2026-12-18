@@ -135,6 +135,23 @@ class AgentEngine(
             }
         }
 
+        suspend fun emitTerminalError(errorMessage: String) {
+            emitMutex.withLock {
+                flushJob?.cancel()
+                flushJob = null
+                val partialResult = synchronized(parserLock) {
+                    val finished = pendingParser?.finish()
+                    pendingParser = null
+                    finished
+                }
+                if (partialResult != null) {
+                    appendSegment(completedContent, partialResult.content)
+                    appendSegment(completedReasoning, partialResult.reasoning)
+                }
+                sendIfChangedLocked(buildSnapshotLocked(isStreaming = false, error = errorMessage))
+            }
+        }
+
         suspend fun scheduleCoalescedEmit(scope: CoroutineScope) {
             emitMutex.withLock {
                 if (!isRoundReadingActive) return@withLock
@@ -257,28 +274,12 @@ class AgentEngine(
 
                 when (roundOutcome) {
                     is RoundOutcome.UnsupportedTools400 -> {
-                        emitMutex.withLock {
-                            synchronized(parserLock) { pendingParser = null }
-                            sendIfChangedLocked(
-                                buildSnapshotLocked(
-                                    isStreaming = false,
-                                    error = roundOutcome.errorMessage
-                                )
-                            )
-                        }
+                        emitTerminalError(roundOutcome.errorMessage)
                         return@channelFlow
                     }
 
                     is RoundOutcome.HttpError -> {
-                        emitMutex.withLock {
-                            synchronized(parserLock) { pendingParser = null }
-                            sendIfChangedLocked(
-                                buildSnapshotLocked(
-                                    isStreaming = false,
-                                    error = roundOutcome.errorMessage
-                                )
-                            )
-                        }
+                        emitTerminalError(roundOutcome.errorMessage)
                         return@channelFlow
                     }
 
@@ -377,9 +378,8 @@ class AgentEngine(
             throw e
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
-            flushImmediate(
-                isStreaming = false,
-                error = e.message?.takeIf { it.isNotBlank() } ?: (e::class.simpleName ?: "请求失败")
+            emitTerminalError(
+                e.message?.takeIf { it.isNotBlank() } ?: (e::class.simpleName ?: "请求失败")
             )
         } finally {
             flushJob?.cancel()

@@ -26,6 +26,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -510,6 +511,53 @@ class AgentLoopTest {
             assertTrue(authHeader!!.startsWith("Basic "))
         } finally {
             proxyServer.shutdown()
+        }
+    }
+
+    @Test
+    fun midStreamIoExceptionPreservesPartialContentAndReasoning() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val partialSse = buildString {
+                append("""data: {"choices":[{"index":0,"delta":{"reasoning_content":"先思考一步"}}]}""").append("\n\n")
+                append("""data: {"choices":[{"index":0,"delta":{"content":"前半段内容"}}]}""").append("\n\n")
+            }
+            // Declare a larger Content-Length and disconnect at end so OkHttp throws IOException mid-stream
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .addHeader("Content-Type", "text/event-stream")
+                    .setBody(partialSse)
+                    .setHeader("Content-Length", "10000")
+                    .setSocketPolicy(SocketPolicy.DISCONNECT_AT_END)
+            )
+
+            val engine = AgentEngine(
+                clientProvider = { proxy -> OkHttpFactory.clientFor(proxy) },
+                toolRegistry = ToolRegistry(emptyList()),
+                coalesceIntervalMs = 45L
+            )
+
+            val snapshots = engine.runTurn(
+                model = testResolvedModel(server.url("/v1").toString(), supportsTools = false),
+                history = emptyList(),
+                userMessage = "断流恢复测试",
+                agentEnabled = false,
+                toolToggles = ToolToggles(),
+                proxyConfig = ProxyConfig(),
+                maxHistoryMessages = 12,
+                maxHistoryChars = 16000,
+                maxRounds = 5
+            ).toList()
+
+            val finalSnapshot = snapshots.last()
+            assertFalse(finalSnapshot.isStreaming)
+            assertNotNull("Expected terminal error on mid-stream IOException", finalSnapshot.error)
+            assertEquals("前半段内容", finalSnapshot.content)
+            assertEquals("先思考一步", finalSnapshot.reasoning)
+        } finally {
+            server.shutdown()
         }
     }
 }
