@@ -589,6 +589,84 @@ class LanConfigServerTest {
         assertEquals("sk-minimal-lookup-key", capturedKey.get())
     }
 
+    @Test
+    fun rejectsChunkedIntOverflowOnUnauthenticatedAuthEndpointWith413() {
+        val repo = createRepo()
+        val (_, session) = startServer(repo)
+
+        java.net.Socket("127.0.0.1", session.port).use { socket ->
+            socket.soTimeout = 3_000
+            val out = socket.getOutputStream()
+            val rawRequest = buildString {
+                append("POST /api/auth HTTP/1.1\r\n")
+                append("Host: 127.0.0.1:").append(session.port).append("\r\n")
+                append("Content-Type: application/json\r\n")
+                append("Transfer-Encoding: chunked\r\n")
+                append("\r\n")
+                append("1\r\n")
+                append("{\r\n")
+                append("7fffffff\r\n")
+            }
+            out.write(rawRequest.toByteArray(Charsets.ISO_8859_1))
+            out.flush()
+
+            val responseText = socket.getInputStream().bufferedReader(Charsets.UTF_8).readText()
+            val statusLine = responseText.lineSequence().firstOrNull().orEmpty()
+            assertTrue("Expected HTTP 413 response, got: $statusLine", statusLine.startsWith("HTTP/1.1 413"))
+        }
+    }
+
+    @Test
+    fun openAiModelTesterReturnsFailureForMalformedBaseUrl() = runBlocking {
+        val model = ModelConfig(
+            id = "m1",
+            displayName = "Test",
+            modelId = "gpt-test"
+        )
+        val malformedUrls = listOf(
+            "https://",
+            "ftp://example.com/v1",
+            "http://[::1",
+            "http://example.com:99999",
+            "bad host name/v1"
+        )
+        for (badUrl in malformedUrls) {
+            val provider = ProviderConfig(
+                id = "p1",
+                name = "Bad",
+                baseUrl = badUrl,
+                apiKey = "sk-test",
+                models = listOf(model)
+            )
+            val result = OpenAiModelTester.test(provider, model, ProxyConfig())
+            assertFalse("Expected failure for malformed URL '$badUrl'", result.ok)
+            assertEquals(0L, result.latencyMs)
+            assertTrue(result.message.isNotBlank())
+        }
+
+        // Verify /api/test-model using real OpenAiModelTester returns 200 with structured failure JSON (not HTTP 500)
+        val repo = createRepo()
+        val server = LanConfigServer(configRepository = repo)
+        activeServer = server
+        val session = server.start(bindAddress = "127.0.0.1", preferredPort = 0, displayIp = "127.0.0.1")
+        val token = extractTokenFromUrl(session.urlWithToken)
+
+        val req = Request.Builder()
+            .url("${session.plainUrl}/api/test-model")
+            .header("X-Auth-Token", token)
+            .post(
+                """{"providerId":"p1","modelId":"m1","baseUrl":"ftp://example.com/v1"}"""
+                    .toRequestBody(JSON_MEDIA_TYPE)
+            )
+            .build()
+        client.newCall(req).execute().use { resp ->
+            assertEquals(200, resp.code)
+            val obj = json.parseToJsonElement(resp.body!!.string()).jsonObject
+            assertFalse(obj["ok"]!!.jsonPrimitive.boolean)
+            assertTrue(obj["message"]!!.jsonPrimitive.content.isNotBlank())
+        }
+    }
+
     private fun extractTokenFromUrl(urlWithToken: String): String =
         urlWithToken.substringAfter("token=").substringBefore("&")
 

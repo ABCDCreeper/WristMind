@@ -29,6 +29,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -50,7 +51,6 @@ import java.util.Collections
 import java.util.Locale
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -120,6 +120,16 @@ object OpenAiModelTester {
                 message = "Base URL 不能为空"
             )
         }
+        val hasHttpScheme = endpointUrl.startsWith("http://", ignoreCase = true) ||
+            endpointUrl.startsWith("https://", ignoreCase = true)
+        val parsedHttpUrl = endpointUrl
+            .takeIf { hasHttpScheme && it.none(Char::isWhitespace) }
+            ?.toHttpUrlOrNull()
+            ?: return@withContext TestModelResult(
+                ok = false,
+                latencyMs = 0L,
+                message = "API Base URL 格式无效"
+            )
         if (model.modelId.isBlank()) {
             return@withContext TestModelResult(
                 ok = false,
@@ -151,21 +161,25 @@ object OpenAiModelTester {
             maxTokensOverride = 5
         ).toString()
 
-        val requestBuilder = Request.Builder()
-            .url(endpointUrl)
-            .header("Accept", "application/json")
-            .post(payloadJson.toRequestBody(JSON_MEDIA_TYPE))
-
-        val trimmedKey = provider.apiKey.trim()
-        if (trimmedKey.isNotEmpty()) {
-            requestBuilder.header("Authorization", "Bearer $trimmedKey")
-        }
-
-        val call = client.newCall(requestBuilder.build())
-        val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { call.cancel() }
         val startNs = System.nanoTime()
+        var activeCall: okhttp3.Call? = null
+        var cancelHandle: kotlinx.coroutines.DisposableHandle? = null
 
         try {
+            val requestBuilder = Request.Builder()
+                .url(parsedHttpUrl)
+                .header("Accept", "application/json")
+                .post(payloadJson.toRequestBody(JSON_MEDIA_TYPE))
+
+            val trimmedKey = provider.apiKey.trim()
+            if (trimmedKey.isNotEmpty()) {
+                requestBuilder.header("Authorization", "Bearer $trimmedKey")
+            }
+
+            val call = client.newCall(requestBuilder.build())
+            activeCall = call
+            cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { call.cancel() }
+
             call.execute().use { response ->
                 val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs).coerceAtLeast(0L)
                 val bodyText = response.body?.let { body ->
@@ -225,7 +239,7 @@ object OpenAiModelTester {
         } finally {
             cancelHandle?.dispose()
             if (currentCoroutineContext()[Job]?.isCancelled == true) {
-                call.cancel()
+                activeCall?.cancel()
             }
         }
     }
@@ -388,31 +402,40 @@ class LanConfigServer(
                 break
             }
 
-            if (activeState !== state) {
-                runCatching { clientSocket.close() }
-                break
-            }
-
-            try {
+            val configured = try {
                 clientSocket.soTimeout = SOCKET_READ_TIMEOUT_MS
-                state.clientSockets.add(clientSocket)
-                state.scope.launch {
-                    try {
-                        handleConnection(state, clientSocket)
-                    } finally {
-                        state.clientSockets.remove(clientSocket)
-                        runCatching { clientSocket.close() }
+                true
+            } catch (_: IOException) {
+                runCatching { clientSocket.close() }
+                false
+            }
+            if (!configured) continue
+
+            val accepted = synchronized(stateLock) {
+                if (activeState !== state || !state.scope.isActive) {
+                    runCatching { clientSocket.close() }
+                    false
+                } else {
+                    state.clientSockets.add(clientSocket)
+                    val job = state.scope.launch {
+                        try {
+                            handleConnection(state, clientSocket)
+                        } finally {
+                            state.clientSockets.remove(clientSocket)
+                            runCatching { clientSocket.close() }
+                        }
                     }
+                    job.invokeOnCompletion { cause ->
+                        if (cause != null) {
+                            state.clientSockets.remove(clientSocket)
+                            runCatching { clientSocket.close() }
+                        }
+                    }
+                    true
                 }
-            } catch (_: RejectedExecutionException) {
-                state.clientSockets.remove(clientSocket)
-                runCatching {
-                    writeJsonError(clientSocket.getOutputStream(), 503, "Service Unavailable", "服务器繁忙，请稍后重试")
-                }
-                runCatching { clientSocket.close() }
-            } catch (_: Throwable) {
-                state.clientSockets.remove(clientSocket)
-                runCatching { clientSocket.close() }
+            }
+            if (!accepted) {
+                break
             }
         }
     }
@@ -856,12 +879,13 @@ class LanConfigServer(
 
     private fun readChunkedBody(input: InputStream): ByteArray {
         val out = ByteArrayOutputStream()
+        val scratch = ByteArray(8192)
         while (true) {
             val sizeLine = readLineCrLf(input) ?: throw EOFException("Unexpected EOF in chunked body")
             val hexPart = sizeLine.substringBefore(';').trim()
-            val chunkSize = hexPart.toIntOrNull(16)?.takeIf { it >= 0 }
+            val chunkSizeLong = hexPart.toLongOrNull(16)?.takeIf { it >= 0L }
                 ?: throw HttpRejectException(400, "Bad Request", "分块大小格式无效")
-            if (chunkSize == 0) {
+            if (chunkSizeLong == 0L) {
                 // Consume optional trailers until empty line
                 while (true) {
                     val trailer = readLineCrLf(input) ?: break
@@ -869,17 +893,17 @@ class LanConfigServer(
                 }
                 break
             }
-            if (out.size() + chunkSize > MAX_BODY_BYTES) {
+            val remainingBudget = (MAX_BODY_BYTES - out.size()).toLong()
+            if (chunkSizeLong > remainingBudget) {
                 throw HttpRejectException(413, "Payload Too Large", "请求体超过 1 MB 限制")
             }
-            val chunkBuf = ByteArray(chunkSize)
-            var offset = 0
-            while (offset < chunkSize) {
-                val read = input.read(chunkBuf, offset, chunkSize - offset)
+            var remaining = chunkSizeLong.toInt()
+            while (remaining > 0) {
+                val read = input.read(scratch, 0, minOf(remaining, scratch.size))
                 if (read == -1) throw EOFException("Unexpected EOF inside chunk")
-                offset += read
+                out.write(scratch, 0, read)
+                remaining -= read
             }
-            out.write(chunkBuf)
             // Consume trailing CRLF after chunk payload
             val crlf = readLineCrLf(input)
             if (crlf == null) break
