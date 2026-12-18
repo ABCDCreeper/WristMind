@@ -61,11 +61,13 @@ import com.wristmind.app.ui.components.ThinkingCard
 import com.wristmind.app.ui.components.ToolCallCard
 import com.wristmind.app.ui.components.UserMessageBubble
 import com.wristmind.app.ui.components.WatchCircleIconButton
+import com.wristmind.app.ui.components.WatchHaptic
 import com.wristmind.app.ui.components.WatchPrimaryPillButton
 import com.wristmind.app.ui.components.WatchTonalPillButton
 import com.wristmind.app.ui.components.assistantMarkdownBlocks
 import com.wristmind.app.ui.components.isRoundWatch
 import com.wristmind.app.ui.components.rememberClockString
+import com.wristmind.app.ui.components.rememberWatchHaptic
 import com.wristmind.app.ui.markdown.IncrementalMarkdownParser
 import com.wristmind.app.ui.markdown.RenderBlock
 import com.wristmind.app.ui.theme.WristMindColors
@@ -233,6 +235,7 @@ fun ChatScreen(
         overlayContent = { innerPadding ->
             if (!autoScrollEnabled && listState.canScrollForward) {
                 val isRound = isRoundWatch()
+                val haptic = rememberWatchHaptic()
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -244,6 +247,7 @@ fun ChatScreen(
                         .clip(CircleShape)
                         .background(WristMindColors.SurfaceHigh)
                         .clickable {
+                            haptic(WatchHaptic.TAP)
                             autoScrollEnabled = true
                             scope.launch {
                                 val total = listState.layoutInfo.totalItemsCount
@@ -417,6 +421,7 @@ private fun ChatEmptyScreen(
     onImportLocalJson: () -> Unit
 ) {
     val isConfigured = activeModelName != null
+    val haptic = rememberWatchHaptic()
 
     AdaptiveWatchStaticScaffold(
         rectTopBar = {
@@ -487,7 +492,10 @@ private fun ChatEmptyScreen(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .padding(horizontal = if (isRound) 16.dp else 6.dp)
-                        .clickable(enabled = chatBanner != null, onClick = onDismissBanner)
+                        .clickable(enabled = chatBanner != null) {
+                            haptic(WatchHaptic.TAP)
+                            onDismissBanner()
+                        }
                 )
 
                 WatchPrimaryPillButton(
@@ -558,7 +566,10 @@ private fun ChatEmptyScreen(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .padding(horizontal = if (isRound) 18.dp else 8.dp)
-                        .clickable(enabled = chatBanner != null, onClick = onDismissBanner)
+                        .clickable(enabled = chatBanner != null) {
+                            haptic(WatchHaptic.TAP)
+                            onDismissBanner()
+                        }
                 )
             }
         }
@@ -680,11 +691,15 @@ private fun ModelStatusPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val haptic = rememberWatchHaptic()
     Row(
         modifier = modifier
             .clip(CircleShape)
             .background(WristMindColors.SurfaceLow)
-            .clickable(onClick = onClick)
+            .clickable {
+                haptic(WatchHaptic.TAP)
+                onClick()
+            }
             .padding(horizontal = 10.dp, vertical = 5.dp),
         horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically

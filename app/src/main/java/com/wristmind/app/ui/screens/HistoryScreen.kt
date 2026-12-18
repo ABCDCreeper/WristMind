@@ -39,7 +39,9 @@ import com.wristmind.app.ui.components.AdaptiveWatchListScaffold
 import com.wristmind.app.ui.components.NewChatIcon
 import com.wristmind.app.ui.components.RectWatchTitleBar
 import com.wristmind.app.ui.components.TrashIcon
+import com.wristmind.app.ui.components.WatchHaptic
 import com.wristmind.app.ui.components.WatchPrimaryPillButton
+import com.wristmind.app.ui.components.rememberWatchHaptic
 import com.wristmind.app.ui.theme.WristMindColors
 import java.time.Instant
 import java.time.ZoneId
@@ -147,13 +149,17 @@ private fun HistoryConversationCard(
     onConfirmDelete: () -> Unit
 ) {
     val containerColor = if (isActive) WristMindColors.AccentContainer else WristMindColors.SurfaceLow
+    val haptic = rememberWatchHaptic()
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
             .background(containerColor)
-            .clickable(enabled = !isConfirmingDelete, onClick = onClick)
+            .clickable(enabled = !isConfirmingDelete) {
+                haptic(WatchHaptic.TAP)
+                onClick()
+            }
             .padding(horizontal = 12.dp, vertical = 9.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
@@ -200,7 +206,10 @@ private fun HistoryConversationCard(
                         .size(30.dp)
                         .clip(CircleShape)
                         .background(WristMindColors.SurfaceHigh)
-                        .clickable(onClick = onRequestDelete),
+                        .clickable {
+                            haptic(WatchHaptic.TAP)
+                            onRequestDelete()
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     TrashIcon(size = 13.dp, tint = WristMindColors.TextSecondary)
@@ -224,7 +233,10 @@ private fun HistoryConversationCard(
                     modifier = Modifier
                         .clip(CircleShape)
                         .background(WristMindColors.SurfaceHigh)
-                        .clickable(onClick = onCancelDelete)
+                        .clickable {
+                            haptic(WatchHaptic.TAP)
+                            onCancelDelete()
+                        }
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Text(
@@ -237,7 +249,10 @@ private fun HistoryConversationCard(
                     modifier = Modifier
                         .clip(CircleShape)
                         .background(WristMindColors.Error)
-                        .clickable(onClick = onConfirmDelete)
+                        .clickable {
+                            haptic(WatchHaptic.DANGER)
+                            onConfirmDelete()
+                        }
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Text(

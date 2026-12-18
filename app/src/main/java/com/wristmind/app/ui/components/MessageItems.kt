@@ -104,13 +104,17 @@ fun ThinkingCard(
     modifier: Modifier = Modifier
 ) {
     var expanded by rememberSaveable(cardKey) { mutableStateOf(false) }
+    val haptic = rememberWatchHaptic()
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(WristMindColors.SurfaceLow)
-            .clickable { expanded = !expanded }
+            .clickable {
+                haptic(WatchHaptic.TAP)
+                expanded = !expanded
+            }
             .padding(horizontal = 11.dp, vertical = 8.dp)
     ) {
         Row(
@@ -178,6 +182,7 @@ fun ToolCallCard(
     modifier: Modifier = Modifier
 ) {
     var expanded by rememberSaveable(cardKey) { mutableStateOf(false) }
+    val haptic = rememberWatchHaptic()
     val titleLabel = toolDisplayLabel(trace.name)
     val argSummary = remember(trace.name, trace.arguments) {
         extractArgumentSummary(trace.name, trace.arguments)
@@ -195,6 +200,7 @@ fun ToolCallCard(
             .clip(RoundedCornerShape(16.dp))
             .background(containerColor)
             .clickable(enabled = !trace.resultPreview.isNullOrBlank() || trace.arguments.isNotBlank()) {
+                haptic(WatchHaptic.TAP)
                 expanded = !expanded
             }
             .padding(horizontal = 11.dp, vertical = 7.dp)
@@ -494,13 +500,17 @@ fun InlineBannerCard(
     modifier: Modifier = Modifier
 ) {
     val bgColor = if (isError) WristMindColors.ErrorContainer else WristMindColors.AccentContainer
+    val haptic = rememberWatchHaptic()
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(bgColor)
-            .clickable(onClick = onDismiss)
+            .clickable {
+                haptic(WatchHaptic.TAP)
+                onDismiss()
+            }
             .padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically

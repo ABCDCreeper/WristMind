@@ -1,5 +1,6 @@
 package com.wristmind.app.ui.components
 
+import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -42,6 +43,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -72,6 +74,30 @@ import java.time.format.DateTimeFormatter
 fun isRoundWatch(): Boolean = LocalConfiguration.current.isScreenRound
 
 fun watchHorizontalPadding(isRound: Boolean): Dp = if (isRound) 14.dp else 8.dp
+
+enum class WatchHaptic {
+    TAP,
+    CONFIRM,
+    DANGER
+}
+
+/**
+ * Triggers crisp system haptic feedback without requiring extra permissions.
+ */
+@Composable
+fun rememberWatchHaptic(): (WatchHaptic) -> Unit {
+    val view = LocalView.current
+    return remember(view) {
+        { type ->
+            val constant = when (type) {
+                WatchHaptic.TAP -> HapticFeedbackConstants.CLOCK_TICK
+                WatchHaptic.CONFIRM -> HapticFeedbackConstants.CONFIRM
+                WatchHaptic.DANGER -> HapticFeedbackConstants.REJECT
+            }
+            view.performHapticFeedback(constant)
+        }
+    }
+}
 
 /**
  * Wires hardware bezel/crown rotary events smoothly to any [ScrollableState]
@@ -137,12 +163,17 @@ fun WatchPrimaryPillButton(
         else -> WristMindColors.OnAccent
     }
 
+    val haptic = rememberWatchHaptic()
+
     Box(
         modifier = modifier
             .height(height)
             .clip(CircleShape)
             .background(containerColor)
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(enabled = enabled) {
+                haptic(if (isDanger) WatchHaptic.DANGER else WatchHaptic.CONFIRM)
+                onClick()
+            }
             .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -178,12 +209,17 @@ fun WatchTonalPillButton(
     contentColor: Color = WristMindColors.TextPrimary,
     icon: (@Composable () -> Unit)? = null
 ) {
+    val haptic = rememberWatchHaptic()
+
     Box(
         modifier = modifier
             .height(height)
             .clip(CircleShape)
             .background(containerColor)
-            .clickable(onClick = onClick)
+            .clickable {
+                haptic(WatchHaptic.TAP)
+                onClick()
+            }
             .padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -219,6 +255,8 @@ fun WatchCircleIconButton(
     labelBelow: String? = null,
     icon: @Composable () -> Unit
 ) {
+    val haptic = rememberWatchHaptic()
+
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -229,7 +267,10 @@ fun WatchCircleIconButton(
                 .size(size)
                 .clip(CircleShape)
                 .background(containerColor)
-                .clickable(onClick = onClick),
+                .clickable {
+                    haptic(WatchHaptic.TAP)
+                    onClick()
+                },
             contentAlignment = Alignment.Center
         ) {
             androidx.compose.runtime.CompositionLocalProvider(LocalContentColor provides contentColor) {
@@ -641,8 +682,13 @@ fun AdaptiveEdgeAction(
     val containerColor = if (isDanger) WristMindColors.ErrorContainer else WristMindColors.PrimaryButton
     val contentColor = if (isDanger) WristMindColors.Error else WristMindColors.OnAccent
 
+    val haptic = rememberWatchHaptic()
+
     EdgeButton(
-        onClick = onClick,
+        onClick = {
+            haptic(if (isDanger) WatchHaptic.DANGER else WatchHaptic.CONFIRM)
+            onClick()
+        },
         modifier = modifier,
         buttonSize = EdgeButtonSize.Small,
         colors = ButtonDefaults.buttonColors(

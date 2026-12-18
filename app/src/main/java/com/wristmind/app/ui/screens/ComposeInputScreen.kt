@@ -54,10 +54,12 @@ import com.wristmind.app.ui.components.RectWatchTitleBar
 import com.wristmind.app.ui.components.RectangularColumnScrollIndicator
 import com.wristmind.app.ui.components.SendIcon
 import com.wristmind.app.ui.components.SparkleIcon
+import com.wristmind.app.ui.components.WatchHaptic
 import com.wristmind.app.ui.components.WatchPrimaryPillButton
 import com.wristmind.app.ui.components.isRoundWatch
 import com.wristmind.app.ui.components.watchHorizontalPadding
 import com.wristmind.app.ui.components.watchRotaryScroll
+import com.wristmind.app.ui.components.rememberWatchHaptic
 import com.wristmind.app.ui.theme.WristMindColors
 import kotlinx.coroutines.delay
 
@@ -78,6 +80,7 @@ fun ComposeInputScreen(
     val scrollState = rememberScrollState()
     val density = LocalDensity.current
     val isImeVisible = WindowInsets.ime.getBottom(density) > 0
+    val haptic = rememberWatchHaptic()
 
     fun submitCurrentText() {
         val trimmed = text.trim()
@@ -142,6 +145,7 @@ fun ComposeInputScreen(
                                     .clip(CircleShape)
                                     .background(WristMindColors.Surface)
                                     .clickable {
+                                        haptic(if (qp.autoSend) WatchHaptic.CONFIRM else WatchHaptic.TAP)
                                         if (qp.autoSend) {
                                             keyboardController?.hide()
                                             viewModel.sendMessage(
@@ -193,6 +197,7 @@ fun ComposeInputScreen(
                             }
                         )
                         .clickable {
+                            haptic(WatchHaptic.TAP)
                             runCatching {
                                 focusRequester.requestFocus()
                                 keyboardController?.show()
@@ -231,7 +236,10 @@ fun ComposeInputScreen(
                                 .align(Alignment.TopEnd)
                                 .clip(CircleShape)
                                 .background(WristMindColors.SurfaceHigh)
-                                .clickable { text = "" }
+                                .clickable {
+                                    haptic(WatchHaptic.TAP)
+                                    text = ""
+                                }
                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                         ) {
                             Text(
@@ -274,7 +282,10 @@ fun ComposeInputScreen(
                     .background(
                         if (agentEnabled) WristMindColors.AccentContainer else WristMindColors.Surface
                     )
-                    .clickable { agentEnabled = !agentEnabled }
+                    .clickable {
+                    haptic(WatchHaptic.TAP)
+                    agentEnabled = !agentEnabled
+                }
                     .padding(horizontal = 11.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically

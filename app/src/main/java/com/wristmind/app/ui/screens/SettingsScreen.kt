@@ -43,8 +43,10 @@ import com.wristmind.app.ui.components.ImportIcon
 import com.wristmind.app.ui.components.InlineBannerCard
 import com.wristmind.app.ui.components.QrCodeIcon
 import com.wristmind.app.ui.components.RectWatchTitleBar
+import com.wristmind.app.ui.components.WatchHaptic
 import com.wristmind.app.ui.components.WatchPrimaryPillButton
 import com.wristmind.app.ui.components.WatchTonalPillButton
+import com.wristmind.app.ui.components.rememberWatchHaptic
 import com.wristmind.app.ui.theme.WristMindColors
 
 @Composable
@@ -58,6 +60,7 @@ fun SettingsScreen(
     val listState = rememberLazyListState()
 
     var confirmClearHistory by remember { mutableStateOf(false) }
+    val haptic = rememberWatchHaptic()
 
     AdaptiveWatchListScaffold(
         listState = listState,
@@ -275,7 +278,10 @@ fun SettingsScreen(
                                 .weight(1f)
                                 .clip(CircleShape)
                                 .background(WristMindColors.SurfaceHigh)
-                                .clickable { confirmClearHistory = false }
+                                .clickable {
+                                    haptic(WatchHaptic.TAP)
+                                    confirmClearHistory = false
+                                }
                                 .padding(vertical = 6.dp),
                             contentAlignment = Alignment.Center
                         ) {
@@ -291,6 +297,7 @@ fun SettingsScreen(
                                 .clip(CircleShape)
                                 .background(WristMindColors.Error)
                                 .clickable {
+                                    haptic(WatchHaptic.DANGER)
                                     confirmClearHistory = false
                                     viewModel.clearAllHistory()
                                 }
@@ -334,13 +341,17 @@ private fun ModelSwitcherRow(
     onSelect: () -> Unit
 ) {
     val bgColor = if (item.isActive) WristMindColors.AccentContainer else WristMindColors.SurfaceLow
+    val haptic = rememberWatchHaptic()
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
             .background(bgColor)
-            .clickable(onClick = onSelect)
+            .clickable {
+                haptic(WatchHaptic.CONFIRM)
+                onSelect()
+            }
             .padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
@@ -382,9 +393,13 @@ private fun SettingsSwitchItem(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val haptic = rememberWatchHaptic()
     SwitchButton(
         checked = checked,
-        onCheckedChange = onCheckedChange,
+        onCheckedChange = { newChecked ->
+            haptic(WatchHaptic.TAP)
+            onCheckedChange(newChecked)
+        },
         modifier = Modifier.fillMaxWidth(),
         colors = SwitchButtonDefaults.switchButtonColors(
             checkedContainerColor = WristMindColors.AccentContainer,
@@ -420,6 +435,7 @@ private fun FontScaleSelectorRow(
     selected: FontScaleOption,
     onSelect: (FontScaleOption) -> Unit
 ) {
+    val haptic = rememberWatchHaptic()
     val options = listOf(
         FontScaleOption.SMALL to stringResource(R.string.font_small),
         FontScaleOption.MEDIUM to stringResource(R.string.font_medium),
@@ -443,7 +459,10 @@ private fun FontScaleSelectorRow(
                     .background(
                         if (isSelected) WristMindColors.PrimaryButton else WristMindColors.SurfaceLow
                     )
-                    .clickable { onSelect(option) }
+                    .clickable {
+                        haptic(WatchHaptic.TAP)
+                        onSelect(option)
+                    }
                     .padding(vertical = 7.dp),
                 contentAlignment = Alignment.Center
             ) {

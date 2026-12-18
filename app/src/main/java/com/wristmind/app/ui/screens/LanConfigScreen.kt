@@ -55,8 +55,10 @@ import com.wristmind.app.ui.MainViewModel
 import com.wristmind.app.ui.components.AdaptiveWatchListScaffold
 import com.wristmind.app.ui.components.CheckIcon
 import com.wristmind.app.ui.components.RectWatchTitleBar
+import com.wristmind.app.ui.components.WatchHaptic
 import com.wristmind.app.ui.components.WatchPrimaryPillButton
 import com.wristmind.app.ui.components.isRoundWatch
+import com.wristmind.app.ui.components.rememberWatchHaptic
 import com.wristmind.app.ui.theme.WristMindColors
 import java.net.Inet4Address
 import java.net.NetworkInterface
@@ -78,6 +80,7 @@ fun LanConfigScreen(
     var refreshTick by remember { mutableIntStateOf(0) }
     val wifiIp = remember(refreshTick) { resolveWifiIpv4Address(context) }
     var isQrZoomed by remember { mutableStateOf(false) }
+    val haptic = rememberWatchHaptic()
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, wifiIp) {
@@ -111,7 +114,10 @@ fun LanConfigScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .background(WristMindColors.Background)
-                .clickable { isQrZoomed = false },
+                .clickable {
+                    haptic(WatchHaptic.TAP)
+                    isQrZoomed = false
+                },
             contentAlignment = Alignment.Center
         ) {
             Column(
@@ -284,7 +290,10 @@ fun LanConfigScreen(
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(14.dp))
-                                    .clickable { isQrZoomed = true }
+                                    .clickable {
+                                        haptic(WatchHaptic.TAP)
+                                        isQrZoomed = true
+                                    }
                             ) {
                                 QrMatrixCanvas(
                                     matrix = matrix,
