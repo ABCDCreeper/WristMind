@@ -76,4 +76,28 @@ class MathEngineTest {
         assertTrue(blank.isFailure)
         assertFalse(blank.exceptionOrNull()?.message.isNullOrBlank())
     }
+
+    @Test
+    fun scientificNotationPathologicalAndPrecisionRounding() {
+        // Bounded integer / scale guards on extreme scientific-notation literals
+        assertTrue(MathEngine.evaluate("fact(1e999999999)").isFailure)
+        assertTrue(MathEngine.evaluate("toHex(1e999999999)").isFailure)
+        assertTrue(MathEngine.evaluate("1e999999999 % 3").isFailure)
+        assertTrue(MathEngine.evaluate("gcd(1e999999999, 2)").isFailure)
+        assertTrue(MathEngine.evaluate("lcm(1e999999999, 2)").isFailure)
+
+        assertEquals("1E+999999999", MathEngine.evaluate("1e999999999 + 1").getOrThrow())
+        assertEquals("1E+999999999", MathEngine.evaluate("floor(1e999999999)").getOrThrow())
+        assertEquals("0", MathEngine.evaluate("floor(1e-999999999)").getOrThrow())
+
+        // Long exponent arithmetic avoids 32-bit Int overflow
+        assertEquals("1E+2000000000", MathEngine.evaluate("1e2000000000").getOrThrow())
+        assertEquals("9.9E+2147483648", MathEngine.evaluate("99e2147483647").getOrThrow())
+
+        // Precision rounding applies to constants & irrational conversions without breaking exactness
+        assertEquals("3.14159265359", MathEngine.evaluate("pi").getOrThrow())
+        assertEquals("3.14159", MathEngine.evaluate("pi", precision = 6).getOrThrow())
+        assertEquals("3.14159265359", MathEngine.evaluate("convert(180, 'deg', 'rad')").getOrThrow())
+        assertEquals("180", MathEngine.evaluate("convert(pi, 'rad', 'deg')").getOrThrow())
+    }
 }

@@ -3,6 +3,8 @@ package com.wristmind.app.agent.tools
 import java.math.BigDecimal
 import java.math.BigInteger
 import java.math.MathContext
+import java.math.RoundingMode
+import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.asin
 import kotlin.math.atan
@@ -34,6 +36,7 @@ object MathEngine {
     private const val MAX_EXPONENT = 10_000
     private const val MAX_BASE_CONVERSION_BITS = 1_024
     private const val MAX_EXACT_POWER_DIGITS = 20_000
+    private const val MAX_INTEGER_OP_DIGITS = 1_000
 
     private val PI_BD = BigDecimal("3.141592653589793238462643383279502884")
     private val E_BD = BigDecimal("2.718281828459045235360287471352662498")
@@ -124,16 +127,23 @@ object MathEngine {
         is ExprValue.UnitLiteral -> throw IllegalArgumentException(
             "Unexpected unit literal '${value.unit}' outside convert()"
         )
-        is ExprValue.Num -> formatBigDecimal(value.value, mc)
+        is ExprValue.Num -> formatBigDecimal(value.value, value.exact, mc)
     }
 
-    private fun formatBigDecimal(raw: BigDecimal, mc: MathContext): String {
+    private fun adjustedExponent(value: BigDecimal): Long {
+        if (value.compareTo(BigDecimal.ZERO) == 0) return 0L
+        val stripped = value.stripTrailingZeros()
+        return stripped.precision().toLong() - stripped.scale().toLong() - 1L
+    }
+
+    private fun formatBigDecimal(raw: BigDecimal, exact: Boolean, mc: MathContext): String {
         if (raw.compareTo(BigDecimal.ZERO) == 0) {
             return "0"
         }
-        val stripped = raw.stripTrailingZeros()
-        val adjustedExponent = stripped.precision() - stripped.scale() - 1
-        return if (adjustedExponent > 50 || adjustedExponent < -20) {
+        val rounded = if (exact) raw else raw.round(mc)
+        val stripped = rounded.stripTrailingZeros()
+        val exp = stripped.precision().toLong() - stripped.scale().toLong() - 1L
+        return if (exp > 50L || exp < -20L) {
             stripped.round(mc).stripTrailingZeros().toString()
         } else {
             stripped.toPlainString()
@@ -141,7 +151,7 @@ object MathEngine {
     }
 
     private sealed interface ExprValue {
-        data class Num(val value: BigDecimal) : ExprValue
+        data class Num(val value: BigDecimal, val exact: Boolean = true) : ExprValue
         data class Formatted(val text: String) : ExprValue
         data class UnitLiteral(val unit: String) : ExprValue
     }
@@ -271,6 +281,9 @@ object MathEngine {
                 throw IllegalArgumentException("Invalid base-$radix literal at position $start")
             }
             val digits = input.substring(digitsStart, index)
+            if (digits.length > MAX_EXACT_POWER_DIGITS) {
+                throw IllegalArgumentException("Base-$radix literal exceeds maximum length ($MAX_EXACT_POWER_DIGITS)")
+            }
             val decimalStr = BigInteger(digits, radix).toString()
             return Token(TokenType.NUMBER, decimalStr, start)
         }
@@ -348,10 +361,9 @@ object MathEngine {
                 while (peek().type == TokenType.PLUS || peek().type == TokenType.MINUS) {
                     val op = advance().type
                     val right = parseTerm()
-                    val a = left.requireNum("binary '$op'")
-                    val b = right.requireNum("binary '$op'")
-                    val res = if (op == TokenType.PLUS) a.add(b) else a.subtract(b)
-                    left = ExprValue.Num(res)
+                    val a = left.requireNumValue("binary '$op'")
+                    val b = right.requireNumValue("binary '$op'")
+                    left = if (op == TokenType.PLUS) addCleanly(a, b) else subtractCleanly(a, b)
                 }
                 return left
             } finally {
@@ -368,25 +380,20 @@ object MathEngine {
             ) {
                 val op = advance().type
                 val right = parsePower()
-                val a = left.requireNum("operator '${op.name.lowercase()}'")
-                val b = right.requireNum("operator '${op.name.lowercase()}'")
-                val res = when (op) {
-                    TokenType.MUL -> a.multiply(b)
+                val opLabel = "operator '${op.name.lowercase()}'"
+                val a = left.requireNumValue(opLabel)
+                val b = right.requireNumValue(opLabel)
+                left = when (op) {
+                    TokenType.MUL -> multiplyCleanly(a, b)
                     TokenType.DIV -> {
-                        if (b.compareTo(BigDecimal.ZERO) == 0) {
+                        if (b.value.compareTo(BigDecimal.ZERO) == 0) {
                             throw ArithmeticException("Division by zero")
                         }
                         divideCleanly(a, b)
                     }
-                    TokenType.MOD -> {
-                        if (b.compareTo(BigDecimal.ZERO) == 0) {
-                            throw ArithmeticException("Modulo by zero")
-                        }
-                        a.remainder(b)
-                    }
+                    TokenType.MOD -> moduloCleanly(a, b)
                     else -> error("Unreachable")
                 }
-                left = ExprValue.Num(res)
             }
             return left
         }
@@ -397,9 +404,9 @@ object MathEngine {
                 val base = parseUnary()
                 if (match(TokenType.POW)) {
                     val exponent = parsePower()
-                    val a = base.requireNum("exponentiation")
-                    val b = exponent.requireNum("exponentiation")
-                    return ExprValue.Num(computePower(a, b))
+                    val a = base.requireNumValue("exponentiation")
+                    val b = exponent.requireNumValue("exponentiation")
+                    return computePower(a, b)
                 }
                 return base
             } finally {
@@ -413,11 +420,12 @@ object MathEngine {
                 return when (peek().type) {
                     TokenType.PLUS -> {
                         advance()
-                        ExprValue.Num(parseUnary().requireNum("unary '+'"))
+                        parseUnary().requireNumValue("unary '+'")
                     }
                     TokenType.MINUS -> {
                         advance()
-                        ExprValue.Num(parseUnary().requireNum("unary '-'").negate())
+                        val num = parseUnary().requireNumValue("unary '-'")
+                        ExprValue.Num(num.value.negate(), exact = num.exact)
                     }
                     else -> parsePrimary()
                 }
@@ -433,7 +441,7 @@ object MathEngine {
                     advance()
                     val bd = tok.lexeme.toBigDecimalOrNull()
                         ?: throw IllegalArgumentException("Invalid number '${tok.lexeme}' at position ${tok.position}")
-                    ExprValue.Num(bd)
+                    ExprValue.Num(bd, exact = true)
                 }
                 TokenType.STRING -> {
                     advance()
@@ -456,7 +464,7 @@ object MathEngine {
                             ?: throw IllegalArgumentException(
                                 "Unknown identifier '${tok.lexeme}' at position ${tok.position}"
                             )
-                        ExprValue.Num(constant)
+                        ExprValue.Num(constant, exact = false)
                     }
                 }
                 else -> throw IllegalArgumentException(
@@ -480,14 +488,65 @@ object MathEngine {
             return args
         }
 
-        private fun divideCleanly(a: BigDecimal, b: BigDecimal): BigDecimal =
-            try {
-                a.divide(b)
-            } catch (_: ArithmeticException) {
-                a.divide(b, mc)
+        private fun addCleanly(a: ExprValue.Num, b: ExprValue.Num): ExprValue.Num {
+            val scaleDiff = abs(a.value.scale().toLong() - b.value.scale().toLong())
+            return if (scaleDiff > MAX_EXACT_POWER_DIGITS) {
+                ExprValue.Num(a.value.add(b.value, mc), exact = false)
+            } else {
+                ExprValue.Num(a.value.add(b.value), exact = a.exact && b.exact)
+            }
+        }
+
+        private fun subtractCleanly(a: ExprValue.Num, b: ExprValue.Num): ExprValue.Num {
+            val scaleDiff = abs(a.value.scale().toLong() - b.value.scale().toLong())
+            return if (scaleDiff > MAX_EXACT_POWER_DIGITS) {
+                ExprValue.Num(a.value.subtract(b.value, mc), exact = false)
+            } else {
+                ExprValue.Num(a.value.subtract(b.value), exact = a.exact && b.exact)
+            }
+        }
+
+        private fun multiplyCleanly(a: ExprValue.Num, b: ExprValue.Num): ExprValue.Num =
+            if (a.value.precision().toLong() + b.value.precision().toLong() > MAX_EXACT_POWER_DIGITS) {
+                ExprValue.Num(a.value.multiply(b.value, mc), exact = false)
+            } else {
+                ExprValue.Num(a.value.multiply(b.value), exact = a.exact && b.exact)
             }
 
-        private fun computePower(base: BigDecimal, exponent: BigDecimal): BigDecimal {
+        private fun divideCleanly(a: ExprValue.Num, b: ExprValue.Num): ExprValue.Num =
+            try {
+                ExprValue.Num(a.value.divide(b.value), exact = a.exact && b.exact)
+            } catch (_: ArithmeticException) {
+                ExprValue.Num(a.value.divide(b.value, mc), exact = false)
+            }
+
+        private fun divideBigDecimalCleanly(a: BigDecimal, b: BigDecimal): Pair<BigDecimal, Boolean> =
+            try {
+                a.divide(b) to true
+            } catch (_: ArithmeticException) {
+                a.divide(b, mc) to false
+            }
+
+        private fun moduloCleanly(a: ExprValue.Num, b: ExprValue.Num): ExprValue.Num {
+            if (b.value.compareTo(BigDecimal.ZERO) == 0) {
+                throw ArithmeticException("Modulo by zero")
+            }
+            if (a.value.abs() < b.value.abs()) {
+                return a
+            }
+            val scaleDiff = abs(a.value.scale().toLong() - b.value.scale().toLong())
+            val magDiff = adjustedExponent(a.value) - adjustedExponent(b.value)
+            if (scaleDiff > MAX_EXACT_POWER_DIGITS || magDiff > MAX_EXACT_POWER_DIGITS) {
+                throw IllegalArgumentException(
+                    "Modulo operands exceed maximum exact magnitude/scale difference ($MAX_EXACT_POWER_DIGITS)"
+                )
+            }
+            return ExprValue.Num(a.value.remainder(b.value), exact = a.exact && b.exact)
+        }
+
+        private fun computePower(baseArg: ExprValue.Num, expArg: ExprValue.Num): ExprValue.Num {
+            val base = baseArg.value
+            val exponent = expArg.value
             val maxExpBd = BigDecimal(MAX_EXPONENT)
             if (exponent.abs() > maxExpBd) {
                 throw IllegalArgumentException(
@@ -498,13 +557,13 @@ object MathEngine {
             if (strippedExp.scale() <= 0) {
                 val expInt = strippedExp.intValueExact()
                 if (expInt == 0) {
-                    return BigDecimal.ONE
+                    return ExprValue.Num(BigDecimal.ONE, exact = true)
                 }
                 if (expInt > 0) {
                     return if (base.precision().toLong() * expInt <= MAX_EXACT_POWER_DIGITS) {
-                        base.pow(expInt)
+                        ExprValue.Num(base.pow(expInt), exact = baseArg.exact && expArg.exact)
                     } else {
-                        base.pow(expInt, mc)
+                        ExprValue.Num(base.pow(expInt, mc), exact = false)
                     }
                 }
                 // expInt < 0
@@ -512,15 +571,13 @@ object MathEngine {
                     throw ArithmeticException("Zero cannot be raised to a negative power")
                 }
                 val posExp = -expInt
-                val denom = if (base.precision().toLong() * posExp <= MAX_EXACT_POWER_DIGITS) {
-                    base.pow(posExp)
-                } else {
-                    base.pow(posExp, mc)
-                }
-                return divideCleanly(BigDecimal.ONE, denom)
+                val denomExact = base.precision().toLong() * posExp <= MAX_EXACT_POWER_DIGITS
+                val denom = if (denomExact) base.pow(posExp) else base.pow(posExp, mc)
+                val (quotient, divExact) = divideBigDecimalCleanly(BigDecimal.ONE, denom)
+                return ExprValue.Num(quotient, exact = baseArg.exact && expArg.exact && denomExact && divExact)
             }
             val res = base.toDouble().pow(exponent.toDouble())
-            return doubleToBigDecimal(res, "pow")
+            return ExprValue.Num(doubleToBigDecimal(res, "pow"), exact = false)
         }
 
         private fun doubleToBigDecimal(value: Double, opName: String): BigDecimal {
@@ -573,82 +630,99 @@ object MathEngine {
                     log10(it)
                 }
                 2 -> {
-                    val x = args[0].requireNum("log").toDouble()
-                    val base = args[1].requireNum("log").toDouble()
+                    val x = args[0].requireNumValue("log").value.toDouble()
+                    val base = args[1].requireNumValue("log").value.toDouble()
                     require(x > 0.0 && base > 0.0 && base != 1.0) {
                         "log(x, base) requires x > 0, base > 0, base != 1"
                     }
-                    ExprValue.Num(doubleToBigDecimal(ln(x) / ln(base), name))
+                    ExprValue.Num(doubleToBigDecimal(ln(x) / ln(base), name), exact = false)
                 }
                 else -> throw IllegalArgumentException("log expects 1 or 2 arguments, got ${args.size}")
             }
-            "abs" -> unaryBigDecimal(name, args) { it.abs() }
-            "floor" -> unaryBigDecimal(name, args) { it.setScale(0, java.math.RoundingMode.FLOOR) }
-            "ceil" -> unaryBigDecimal(name, args) { it.setScale(0, java.math.RoundingMode.CEILING) }
-            "round" -> unaryBigDecimal(name, args) { it.setScale(0, java.math.RoundingMode.HALF_UP) }
-            "sign" -> unaryBigDecimal(name, args) { BigDecimal(it.signum()) }
+            "abs" -> {
+                requireArgCount(name, args, 1)
+                val arg = args[0].requireNumValue(name)
+                ExprValue.Num(arg.value.abs(), exact = arg.exact)
+            }
+            "floor" -> {
+                requireArgCount(name, args, 1)
+                roundScaleZero(args[0].requireNumValue(name), RoundingMode.FLOOR)
+            }
+            "ceil" -> {
+                requireArgCount(name, args, 1)
+                roundScaleZero(args[0].requireNumValue(name), RoundingMode.CEILING)
+            }
+            "round" -> {
+                requireArgCount(name, args, 1)
+                roundScaleZero(args[0].requireNumValue(name), RoundingMode.HALF_UP)
+            }
+            "sign" -> {
+                requireArgCount(name, args, 1)
+                val arg = args[0].requireNumValue(name)
+                ExprValue.Num(BigDecimal(arg.value.signum()), exact = true)
+            }
 
             // 2-arg / variadic numeric
             "atan2" -> {
                 requireArgCount(name, args, 2)
-                val y = args[0].requireNum(name).toDouble()
-                val x = args[1].requireNum(name).toDouble()
-                ExprValue.Num(doubleToBigDecimal(atan2(y, x), name))
+                val y = args[0].requireNumValue(name).value.toDouble()
+                val x = args[1].requireNumValue(name).value.toDouble()
+                ExprValue.Num(doubleToBigDecimal(atan2(y, x), name), exact = false)
             }
             "pow" -> {
                 requireArgCount(name, args, 2)
-                ExprValue.Num(computePower(args[0].requireNum(name), args[1].requireNum(name)))
+                computePower(args[0].requireNumValue(name), args[1].requireNumValue(name))
             }
             "min" -> {
                 require(args.isNotEmpty()) { "min expects at least 1 argument" }
-                val nums = args.map { it.requireNum(name) }
-                ExprValue.Num(nums.reduce { acc, v -> acc.min(v) })
+                val nums = args.map { it.requireNumValue(name) }
+                nums.reduce { acc, v -> if (acc.value <= v.value) acc else v }
             }
             "max" -> {
                 require(args.isNotEmpty()) { "max expects at least 1 argument" }
-                val nums = args.map { it.requireNum(name) }
-                ExprValue.Num(nums.reduce { acc, v -> acc.max(v) })
+                val nums = args.map { it.requireNumValue(name) }
+                nums.reduce { acc, v -> if (acc.value >= v.value) acc else v }
             }
 
             // Combinatorics & integer ops
             "fact" -> {
                 requireArgCount(name, args, 1)
-                val n = args[0].requireInt(name)
+                val n = args[0].requireInt(name, maxDigits = 10)
                 if (n < BigInteger.ZERO || n > BigInteger.valueOf(MAX_FACTORIAL.toLong())) {
                     throw IllegalArgumentException("fact(n) requires an integer 0 <= n <= $MAX_FACTORIAL")
                 }
-                ExprValue.Num(BigDecimal(factorial(n.toInt())))
+                ExprValue.Num(BigDecimal(factorial(n.toInt())), exact = true)
             }
             "ncr" -> {
                 requireArgCount(name, args, 2)
-                val n = args[0].requireInt(name)
-                val r = args[1].requireInt(name)
+                val n = args[0].requireInt(name, maxDigits = 10)
+                val r = args[1].requireInt(name, maxDigits = 10)
                 validateCombinatoricsBounds(name, n, r)
-                ExprValue.Num(BigDecimal(combinations(n.toInt(), r.toInt())))
+                ExprValue.Num(BigDecimal(combinations(n.toInt(), r.toInt())), exact = true)
             }
             "npr" -> {
                 requireArgCount(name, args, 2)
-                val n = args[0].requireInt(name)
-                val r = args[1].requireInt(name)
+                val n = args[0].requireInt(name, maxDigits = 10)
+                val r = args[1].requireInt(name, maxDigits = 10)
                 validateCombinatoricsBounds(name, n, r)
-                ExprValue.Num(BigDecimal(permutations(n.toInt(), r.toInt())))
+                ExprValue.Num(BigDecimal(permutations(n.toInt(), r.toInt())), exact = true)
             }
             "gcd" -> {
                 requireArgCount(name, args, 2)
-                val a = args[0].requireInt(name)
-                val b = args[1].requireInt(name)
-                ExprValue.Num(BigDecimal(a.gcd(b)))
+                val a = args[0].requireInt(name, maxDigits = MAX_INTEGER_OP_DIGITS)
+                val b = args[1].requireInt(name, maxDigits = MAX_INTEGER_OP_DIGITS)
+                ExprValue.Num(BigDecimal(a.gcd(b)), exact = true)
             }
             "lcm" -> {
                 requireArgCount(name, args, 2)
-                val a = args[0].requireInt(name).abs()
-                val b = args[1].requireInt(name).abs()
+                val a = args[0].requireInt(name, maxDigits = MAX_INTEGER_OP_DIGITS).abs()
+                val b = args[1].requireInt(name, maxDigits = MAX_INTEGER_OP_DIGITS).abs()
                 val result = if (a == BigInteger.ZERO || b == BigInteger.ZERO) {
                     BigInteger.ZERO
                 } else {
                     a.divide(a.gcd(b)).multiply(b)
                 }
-                ExprValue.Num(BigDecimal(result))
+                ExprValue.Num(BigDecimal(result), exact = true)
             }
 
             // Base conversions
@@ -659,10 +733,10 @@ object MathEngine {
             // Unit conversion
             "convert" -> {
                 requireArgCount(name, args, 3)
-                val value = args[0].requireNum(name)
+                val value = args[0].requireNumValue(name)
                 val fromUnit = args[1].requireUnit(name)
                 val toUnit = args[2].requireUnit(name)
-                ExprValue.Num(convertUnits(value, fromUnit, toUnit))
+                convertUnits(value, fromUnit, toUnit)
             }
 
             else -> throw IllegalArgumentException("Unknown function '$name'")
@@ -674,17 +748,29 @@ object MathEngine {
             fn: (Double) -> Double
         ): ExprValue {
             requireArgCount(name, args, 1)
-            val x = args[0].requireNum(name).toDouble()
-            return ExprValue.Num(doubleToBigDecimal(fn(x), name))
+            val x = args[0].requireNumValue(name).value.toDouble()
+            return ExprValue.Num(doubleToBigDecimal(fn(x), name), exact = false)
         }
 
-        private inline fun unaryBigDecimal(
-            name: String,
-            args: List<ExprValue>,
-            fn: (BigDecimal) -> BigDecimal
-        ): ExprValue {
-            requireArgCount(name, args, 1)
-            return ExprValue.Num(fn(args[0].requireNum(name)))
+        private fun roundScaleZero(arg: ExprValue.Num, mode: RoundingMode): ExprValue.Num {
+            val bd = arg.value
+            if (bd.scale() <= 0) {
+                return arg
+            }
+            val adjExp = adjustedExponent(bd)
+            if (bd.scale().toLong() > MAX_EXACT_POWER_DIGITS && adjExp < -1L) {
+                val result = when (mode) {
+                    RoundingMode.FLOOR -> if (bd.signum() < 0) BigDecimal.valueOf(-1) else BigDecimal.ZERO
+                    RoundingMode.CEILING -> if (bd.signum() > 0) BigDecimal.ONE else BigDecimal.ZERO
+                    RoundingMode.HALF_UP -> BigDecimal.ZERO
+                    else -> error("Unsupported rounding mode $mode")
+                }
+                return ExprValue.Num(result, exact = arg.exact)
+            }
+            if (bd.scale().toLong() > MAX_EXACT_POWER_DIGITS) {
+                throw IllegalArgumentException("Argument scale exceeds limit ($MAX_EXACT_POWER_DIGITS)")
+            }
+            return ExprValue.Num(bd.setScale(0, mode), exact = arg.exact)
         }
 
         private fun formatRadix(
@@ -695,7 +781,7 @@ object MathEngine {
             uppercase: Boolean
         ): ExprValue {
             requireArgCount(name, args, 1)
-            val n = args[0].requireInt(name)
+            val n = args[0].requireInt(name, maxDigits = 310)
             if (n.bitLength() > MAX_BASE_CONVERSION_BITS) {
                 throw IllegalArgumentException(
                     "$name input exceeds maximum bit width ($MAX_BASE_CONVERSION_BITS)"
@@ -707,7 +793,7 @@ object MathEngine {
             return ExprValue.Formatted("$sign$prefix$digits")
         }
 
-        private fun convertUnits(value: BigDecimal, rawFrom: String, rawTo: String): BigDecimal {
+        private fun convertUnits(valueArg: ExprValue.Num, rawFrom: String, rawTo: String): ExprValue.Num {
             val from = rawFrom.trim().lowercase()
             val to = rawTo.trim().lowercase()
 
@@ -715,17 +801,21 @@ object MathEngine {
                 if (from !in TEMPERATURE_UNITS || to !in TEMPERATURE_UNITS) {
                     throw IllegalArgumentException("Incompatible unit categories: '$from' cannot be converted to '$to'")
                 }
-                if (from == to) return value
+                if (from == to) return valueArg
+                val thirtyTwo = ExprValue.Num(BigDecimal(32), exact = true)
+                val five = ExprValue.Num(BigDecimal(5), exact = true)
+                val nine = ExprValue.Num(BigDecimal(9), exact = true)
+                val kelvinOffset = ExprValue.Num(BigDecimal("273.15"), exact = true)
                 val celsius = when (from) {
-                    "c" -> value
-                    "f" -> divideCleanly(value.subtract(BigDecimal(32)).multiply(BigDecimal(5)), BigDecimal(9))
-                    "k" -> value.subtract(BigDecimal("273.15"))
+                    "c" -> valueArg
+                    "f" -> divideCleanly(multiplyCleanly(subtractCleanly(valueArg, thirtyTwo), five), nine)
+                    "k" -> subtractCleanly(valueArg, kelvinOffset)
                     else -> error("Unreachable")
                 }
                 return when (to) {
                     "c" -> celsius
-                    "f" -> divideCleanly(celsius.multiply(BigDecimal(9)), BigDecimal(5)).add(BigDecimal(32))
-                    "k" -> celsius.add(BigDecimal("273.15"))
+                    "f" -> addCleanly(divideCleanly(multiplyCleanly(celsius, nine), five), thirtyTwo)
+                    "k" -> addCleanly(celsius, kelvinOffset)
                     else -> error("Unreachable")
                 }
             }
@@ -740,9 +830,14 @@ object MathEngine {
                         "cannot be converted to '$to' (${toUnit.category.name.lowercase()})"
                 )
             }
-            if (from == to) return value
-            val numerator = value.multiply(fromUnit.num).multiply(toUnit.den)
-            val denominator = fromUnit.den.multiply(toUnit.num)
+            if (from == to) return valueArg
+            val isExactRatio = fromUnit.category != UnitCategory.ANGLE
+            val fromNum = ExprValue.Num(fromUnit.num, exact = isExactRatio)
+            val fromDen = ExprValue.Num(fromUnit.den, exact = isExactRatio)
+            val toNum = ExprValue.Num(toUnit.num, exact = isExactRatio)
+            val toDen = ExprValue.Num(toUnit.den, exact = isExactRatio)
+            val numerator = multiplyCleanly(multiplyCleanly(valueArg, fromNum), toDen)
+            val denominator = multiplyCleanly(fromDen, toNum)
             return divideCleanly(numerator, denominator)
         }
 
@@ -787,8 +882,8 @@ object MathEngine {
             }
         }
 
-        private fun ExprValue.requireNum(context: String): BigDecimal = when (this) {
-            is ExprValue.Num -> value
+        private fun ExprValue.requireNumValue(context: String): ExprValue.Num = when (this) {
+            is ExprValue.Num -> this
             is ExprValue.Formatted -> throw IllegalArgumentException(
                 "Formatted value '$text' cannot be used as a number in $context"
             )
@@ -797,10 +892,23 @@ object MathEngine {
             )
         }
 
-        private fun ExprValue.requireInt(context: String): BigInteger {
-            val bd = requireNum(context).stripTrailingZeros()
+        private fun ExprValue.requireInt(
+            context: String,
+            maxDigits: Int = MAX_INTEGER_OP_DIGITS
+        ): BigInteger {
+            val raw = requireNumValue(context).value
+            if (raw.compareTo(BigDecimal.ZERO) == 0) {
+                return BigInteger.ZERO
+            }
+            val bd = raw.stripTrailingZeros()
             if (bd.scale() > 0) {
                 throw IllegalArgumentException("$context requires an integer argument, got $bd")
+            }
+            val totalDigits = bd.precision().toLong() - bd.scale().toLong()
+            if (totalDigits > maxDigits.toLong()) {
+                throw IllegalArgumentException(
+                    "$context integer argument exceeds maximum digit count ($maxDigits)"
+                )
             }
             return bd.toBigIntegerExact()
         }
