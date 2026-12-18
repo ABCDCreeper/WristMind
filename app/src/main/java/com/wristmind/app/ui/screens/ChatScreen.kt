@@ -1,22 +1,21 @@
 package com.wristmind.app.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,25 +33,36 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.wear.compose.material3.Button
-import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.OutlinedButton
 import androidx.wear.compose.material3.Text
 import com.wristmind.app.R
 import com.wristmind.app.agent.ToolCallTrace
 import com.wristmind.app.data.chat.ContextWindowBuilder
 import com.wristmind.app.data.db.MessageEntity
 import com.wristmind.app.ui.MainViewModel
+import com.wristmind.app.ui.StatusBanner
 import com.wristmind.app.ui.ToolTraceCodec
 import com.wristmind.app.ui.components.AdaptiveEdgeAction
 import com.wristmind.app.ui.components.AdaptiveWatchListScaffold
+import com.wristmind.app.ui.components.AdaptiveWatchStaticScaffold
+import com.wristmind.app.ui.components.ArrowDownIcon
+import com.wristmind.app.ui.components.HistoryIcon
+import com.wristmind.app.ui.components.ImportIcon
 import com.wristmind.app.ui.components.InlineBannerCard
+import com.wristmind.app.ui.components.NewChatIcon
 import com.wristmind.app.ui.components.PartialResponseBadge
+import com.wristmind.app.ui.components.PenIcon
+import com.wristmind.app.ui.components.QrCodeIcon
+import com.wristmind.app.ui.components.SettingsIcon
+import com.wristmind.app.ui.components.SparkleIcon
+import com.wristmind.app.ui.components.StopIcon
 import com.wristmind.app.ui.components.StreamingLoadingRow
 import com.wristmind.app.ui.components.ThinkingCard
 import com.wristmind.app.ui.components.ToolCallCard
 import com.wristmind.app.ui.components.UserMessageBubble
+import com.wristmind.app.ui.components.WatchCircleIconButton
+import com.wristmind.app.ui.components.WatchPrimaryPillButton
+import com.wristmind.app.ui.components.WatchTonalPillButton
 import com.wristmind.app.ui.components.assistantMarkdownBlocks
 import com.wristmind.app.ui.components.isRoundWatch
 import com.wristmind.app.ui.components.rememberClockString
@@ -110,6 +120,26 @@ fun ChatScreen(
     }
 
     val liveTurn = liveTurnState?.takeIf { it.conversationId == activeConversationId }
+    val modelLabel = activeModel?.model?.displayName ?: stringResource(R.string.model_unconfigured)
+    val hasMessages = renderedPersisted.isNotEmpty() || liveTurn != null
+
+    if (!hasMessages) {
+        ChatEmptyScreen(
+            activeModelName = activeModel?.model?.displayName,
+            modelLabel = modelLabel,
+            agentEnabled = config.agentEnabled,
+            chatBanner = chatBanner,
+            onDismissBanner = viewModel::dismissChatBanner,
+            onNavigateInput = onNavigateInput,
+            onNavigateHistory = onNavigateHistory,
+            onNewChat = viewModel::newConversation,
+            onNavigateSettings = onNavigateSettings,
+            onNavigateLanConfig = onNavigateLanConfig,
+            onImportLocalJson = viewModel::importLocalJsonFile
+        )
+        return
+    }
+
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
@@ -150,7 +180,6 @@ fun ChatScreen(
 
     LaunchedEffect(activeConversationId, scrollTrigger, chatBanner, autoScrollEnabled) {
         if (!autoScrollEnabled) return@LaunchedEffect
-        if (renderedPersisted.isEmpty() && liveTurn == null && chatBanner == null) return@LaunchedEffect
         val totalItems = listState.layoutInfo.totalItemsCount
         if (totalItems > 0) {
             programmaticScroll = true
@@ -162,16 +191,13 @@ fun ChatScreen(
         }
     }
 
-    val modelLabel = activeModel?.model?.displayName ?: stringResource(R.string.model_unconfigured)
-
     AdaptiveWatchListScaffold(
         listState = listState,
         rectTopBar = {
-            ChatCompactHeader(
+            RectChatTopBar(
                 modelName = modelLabel,
                 isModelConfigured = activeModel != null,
                 agentEnabled = config.agentEnabled,
-                showClock = true,
                 onModelClick = onNavigateSettings,
                 onHistoryClick = onNavigateHistory,
                 onNewChatClick = viewModel::newConversation,
@@ -182,46 +208,41 @@ fun ChatScreen(
             AdaptiveEdgeAction(
                 label = stringResource(if (isGenerating) R.string.action_stop else R.string.action_input),
                 isDanger = isGenerating,
+                icon = {
+                    if (isGenerating) StopIcon(size = 13.dp) else PenIcon(size = 14.dp)
+                },
                 onClick = {
                     if (isGenerating) viewModel.stopGeneration() else onNavigateInput()
                 }
             )
         },
         rectBottomBar = {
-            Button(
+            WatchPrimaryPillButton(
+                label = stringResource(if (isGenerating) R.string.action_stop else R.string.action_input),
+                isDanger = isGenerating,
+                height = 38.dp,
+                modifier = Modifier.fillMaxWidth(),
+                icon = {
+                    if (isGenerating) StopIcon(size = 13.dp) else PenIcon(size = 14.dp)
+                },
                 onClick = {
                     if (isGenerating) viewModel.stopGeneration() else onNavigateInput()
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(36.dp),
-                shape = RoundedCornerShape(18.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isGenerating) WristMindColors.ErrorContainer else WristMindColors.Accent,
-                    contentColor = if (isGenerating) WristMindColors.Error else WristMindColors.OnAccent
-                )
-            ) {
-                Text(
-                    text = stringResource(if (isGenerating) R.string.action_stop else R.string.action_input),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1
-                )
-            }
+                }
+            )
         },
         overlayContent = { innerPadding ->
             if (!autoScrollEnabled && listState.canScrollForward) {
+                val isRound = isRoundWatch()
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(
-                            end = if (isRoundWatch()) 18.dp else 10.dp,
-                            bottom = innerPadding.calculateBottomPadding() + 4.dp
+                            end = if (isRound) 24.dp else 10.dp,
+                            bottom = if (isRound) 44.dp else innerPadding.calculateBottomPadding() + 6.dp
                         )
+                        .size(32.dp)
                         .clip(CircleShape)
                         .background(WristMindColors.SurfaceHigh)
-                        .border(1.dp, WristMindColors.AccentDim, CircleShape)
                         .clickable {
                             autoScrollEnabled = true
                             scope.launch {
@@ -235,26 +256,20 @@ fun ChatScreen(
                                     }
                                 }
                             }
-                        }
-                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                        },
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = "↓",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = WristMindColors.Accent
-                    )
+                    ArrowDownIcon(size = 14.dp, tint = WristMindColors.AccentBright)
                 }
             }
         }
     ) { isRound ->
         if (isRound) {
             item(key = "chat_round_header") {
-                ChatCompactHeader(
+                RoundChatCompactHeader(
                     modelName = modelLabel,
                     isModelConfigured = activeModel != null,
                     agentEnabled = config.agentEnabled,
-                    showClock = false,
                     onModelClick = onNavigateSettings,
                     onHistoryClick = onNavigateHistory,
                     onNewChatClick = viewModel::newConversation,
@@ -263,103 +278,109 @@ fun ChatScreen(
             }
         }
 
-        if (renderedPersisted.isEmpty() && liveTurn == null) {
-            item(key = "chat_empty_state") {
-                ChatEmptyStateCard(
-                    activeModelName = activeModel?.model?.displayName,
-                    onNavigateLanConfig = onNavigateLanConfig,
-                    onNavigateSettings = onNavigateSettings
-                )
-            }
-        } else {
-            for (itemData in renderedPersisted) {
-                when (itemData) {
-                    is PersistedRenderItem.User -> {
-                        item(key = "msg:${itemData.entity.id}") {
-                            UserMessageBubble(text = itemData.entity.content)
-                        }
-                    }
-
-                    is PersistedRenderItem.ToolTraces -> {
-                        items(
-                            items = itemData.traces,
-                            key = { trace -> "msg:${itemData.entity.id}:tool:${trace.id}" }
-                        ) { trace ->
-                            ToolCallCard(
-                                trace = trace,
-                                cardKey = "msg:${itemData.entity.id}:tool:${trace.id}"
-                            )
-                        }
-                    }
-
-                    is PersistedRenderItem.Assistant -> {
-                        val entity = itemData.entity
-                        if (entity.reasoning.isNotBlank()) {
-                            item(key = "msg:${entity.id}:thinking") {
-                                ThinkingCard(
-                                    reasoning = entity.reasoning,
-                                    isStreaming = false,
-                                    cardKey = "msg:${entity.id}:thinking"
-                                )
-                            }
-                        }
-                        if (itemData.blocks.isNotEmpty()) {
-                            assistantMarkdownBlocks(
-                                messageId = entity.id,
-                                blocks = itemData.blocks,
-                                showStreamingCursor = false
-                            )
-                        }
-                        if (entity.isPartial) {
-                            item(key = "msg:${entity.id}:partial") {
-                                PartialResponseBadge()
-                            }
-                        }
+        for (itemData in renderedPersisted) {
+            when (itemData) {
+                is PersistedRenderItem.User -> {
+                    item(key = "msg:${itemData.entity.id}") {
+                        UserMessageBubble(text = itemData.entity.content)
                     }
                 }
-            }
 
-            if (liveTurn != null) {
-                if (liveTurn.reasoning.isNotBlank()) {
-                    item(key = "live:thinking") {
-                        ThinkingCard(
-                            reasoning = liveTurn.reasoning,
-                            isStreaming = liveTurn.isGenerating && liveTurn.content.isEmpty(),
-                            cardKey = "live:${liveTurn.conversationId}:thinking"
-                        )
-                    }
-                }
-                if (liveTurn.toolCalls.isNotEmpty()) {
+                is PersistedRenderItem.ToolTraces -> {
                     items(
-                        items = liveTurn.toolCalls,
-                        key = { trace -> "live:tool:${trace.id}" }
+                        items = itemData.traces,
+                        key = { trace -> "msg:${itemData.entity.id}:tool:${trace.id}" }
                     ) { trace ->
                         ToolCallCard(
                             trace = trace,
-                            cardKey = "live:${liveTurn.conversationId}:tool:${trace.id}"
+                            cardKey = "msg:${itemData.entity.id}:tool:${trace.id}"
                         )
                     }
                 }
-                if (liveTurn.contentBlocks.isNotEmpty()) {
-                    assistantMarkdownBlocks(
-                        messageId = "live",
-                        blocks = liveTurn.contentBlocks,
-                        showStreamingCursor = liveTurn.isGenerating
-                    )
-                } else if (liveTurn.isGenerating && liveTurn.toolCalls.isEmpty() && liveTurn.reasoning.isEmpty()) {
-                    item(key = "live:loading") {
-                        StreamingLoadingRow()
+
+                is PersistedRenderItem.Assistant -> {
+                    val entity = itemData.entity
+                    if (entity.reasoning.isNotBlank()) {
+                        item(key = "msg:${entity.id}:thinking") {
+                            ThinkingCard(
+                                reasoning = entity.reasoning,
+                                isStreaming = false,
+                                cardKey = "msg:${entity.id}:thinking"
+                            )
+                        }
+                    }
+                    if (itemData.blocks.isNotEmpty()) {
+                        assistantMarkdownBlocks(
+                            messageId = entity.id,
+                            blocks = itemData.blocks,
+                            showStreamingCursor = false
+                        )
+                    }
+                    if (entity.isPartial) {
+                        item(key = "msg:${entity.id}:partial") {
+                            PartialResponseBadge()
+                        }
                     }
                 }
             }
+        }
 
-            if (isRound && renderedPersisted.size >= 4) {
-                item(key = "round_footer_nav") {
-                    ChatQuickNavRow(
-                        onHistoryClick = onNavigateHistory,
-                        onNewChatClick = viewModel::newConversation,
-                        onSettingsClick = onNavigateSettings,
-                        modifier = Modifier.padding(top = 4.dp)
+        if (liveTurn != null) {
+            if (liveTurn.reasoning.isNotBlank()) {
+                item(key = "live:thinking") {
+                    ThinkingCard(
+                        reasoning = liveTurn.reasoning,
+                        isStreaming = liveTurn.isGenerating && liveTurn.content.isEmpty(),
+                        cardKey = "live:${liveTurn.conversationId}:thinking"
+                    )
+                }
+            }
+            if (liveTurn.toolCalls.isNotEmpty()) {
+                items(
+                    items = liveTurn.toolCalls,
+                    key = { trace -> "live:tool:${trace.id}" }
+                ) { trace ->
+                    ToolCallCard(
+                        trace = trace,
+                        cardKey = "live:${liveTurn.conversationId}:tool:${trace.id}"
+                    )
+                }
+            }
+            if (liveTurn.contentBlocks.isNotEmpty()) {
+                assistantMarkdownBlocks(
+                    messageId = "live",
+                    blocks = liveTurn.contentBlocks,
+                    showStreamingCursor = liveTurn.isGenerating
+                )
+            } else if (liveTurn.isGenerating && liveTurn.toolCalls.isEmpty() && liveTurn.reasoning.isEmpty()) {
+                item(key = "live:loading") {
+                    StreamingLoadingRow()
+                }
+            }
+        }
+
+        if (isRound && renderedPersisted.size >= 4) {
+            item(key = "round_footer_nav") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally)
+                ) {
+                    WatchCircleIconButton(
+                        size = 34.dp,
+                        onClick = onNavigateHistory,
+                        icon = { HistoryIcon(size = 14.dp) }
+                    )
+                    WatchCircleIconButton(
+                        size = 34.dp,
+                        onClick = viewModel::newConversation,
+                        icon = { NewChatIcon(size = 14.dp) }
+                    )
+                    WatchCircleIconButton(
+                        size = 34.dp,
+                        onClick = onNavigateSettings,
+                        icon = { SettingsIcon(size = 14.dp) }
                     )
                 }
             }
@@ -382,211 +403,311 @@ fun ChatScreen(
 }
 
 @Composable
-private fun ChatCompactHeader(
+private fun ChatEmptyScreen(
+    activeModelName: String?,
+    modelLabel: String,
+    agentEnabled: Boolean,
+    chatBanner: StatusBanner?,
+    onDismissBanner: () -> Unit,
+    onNavigateInput: () -> Unit,
+    onNavigateHistory: () -> Unit,
+    onNewChat: () -> Unit,
+    onNavigateSettings: () -> Unit,
+    onNavigateLanConfig: () -> Unit,
+    onImportLocalJson: () -> Unit
+) {
+    val isConfigured = activeModelName != null
+
+    AdaptiveWatchStaticScaffold(
+        rectTopBar = {
+            RectChatTopBar(
+                modelName = modelLabel,
+                isModelConfigured = isConfigured,
+                agentEnabled = agentEnabled,
+                onModelClick = onNavigateSettings,
+                onHistoryClick = onNavigateHistory,
+                onNewChatClick = onNewChat,
+                onSettingsClick = onNavigateSettings
+            )
+        },
+        roundEdgeButton = if (isConfigured) {
+            {
+                AdaptiveEdgeAction(
+                    label = stringResource(R.string.action_ask),
+                    icon = { PenIcon(size = 14.dp) },
+                    onClick = onNavigateInput
+                )
+            }
+        } else null,
+        rectBottomBar = if (isConfigured) {
+            {
+                WatchPrimaryPillButton(
+                    label = stringResource(R.string.action_ask),
+                    height = 38.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                    icon = { PenIcon(size = 14.dp) },
+                    onClick = onNavigateInput
+                )
+            }
+        } else null
+    ) { isRound ->
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(if (isConfigured) 10.dp else 8.dp, Alignment.CenterVertically)
+        ) {
+            if (!isConfigured) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(WristMindColors.AccentContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        SparkleIcon(size = 14.dp, tint = WristMindColors.AccentBright)
+                    }
+                    Text(
+                        text = stringResource(R.string.welcome_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = WristMindColors.TextPrimary
+                    )
+                }
+
+                Text(
+                    text = if (chatBanner != null) chatBanner.message else stringResource(R.string.welcome_scan_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (chatBanner?.isError == true) WristMindColors.Error else WristMindColors.TextSecondary,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .padding(horizontal = if (isRound) 16.dp else 6.dp)
+                        .clickable(enabled = chatBanner != null, onClick = onDismissBanner)
+                )
+
+                WatchPrimaryPillButton(
+                    label = stringResource(R.string.nav_lan_config),
+                    icon = { QrCodeIcon(size = 14.dp) },
+                    modifier = Modifier.widthIn(min = 132.dp, max = 152.dp),
+                    onClick = onNavigateLanConfig
+                )
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    WatchTonalPillButton(
+                        label = stringResource(R.string.nav_settings),
+                        height = 32.dp,
+                        icon = { SettingsIcon(size = 13.dp) },
+                        onClick = onNavigateSettings
+                    )
+                    WatchTonalPillButton(
+                        label = stringResource(R.string.action_import_short),
+                        height = 32.dp,
+                        icon = { ImportIcon(size = 13.dp) },
+                        onClick = onImportLocalJson
+                    )
+                }
+            } else {
+                ModelStatusPill(
+                    modelName = modelLabel,
+                    isModelConfigured = true,
+                    agentEnabled = agentEnabled,
+                    onClick = onNavigateSettings,
+                    modifier = Modifier.widthIn(max = if (isRound) 140.dp else 220.dp)
+                )
+
+                if (isRound) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        WatchCircleIconButton(
+                            size = 40.dp,
+                            labelBelow = stringResource(R.string.nav_history),
+                            onClick = onNavigateHistory,
+                            icon = { HistoryIcon(size = 16.dp) }
+                        )
+                        WatchCircleIconButton(
+                            size = 40.dp,
+                            labelBelow = stringResource(R.string.action_new_chat),
+                            onClick = onNewChat,
+                            icon = { NewChatIcon(size = 16.dp) }
+                        )
+                        WatchCircleIconButton(
+                            size = 40.dp,
+                            labelBelow = stringResource(R.string.nav_settings),
+                            onClick = onNavigateSettings,
+                            icon = { SettingsIcon(size = 16.dp) }
+                        )
+                    }
+                }
+
+                Text(
+                    text = if (chatBanner != null) chatBanner.message else stringResource(R.string.welcome_ready_hint),
+                    style = MaterialTheme.typography.bodyExtraSmall,
+                    color = if (chatBanner?.isError == true) WristMindColors.Error else WristMindColors.TextTertiary,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .padding(horizontal = if (isRound) 18.dp else 8.dp)
+                        .clickable(enabled = chatBanner != null, onClick = onDismissBanner)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RoundChatCompactHeader(
     modelName: String,
     isModelConfigured: Boolean,
     agentEnabled: Boolean,
-    showClock: Boolean,
     onModelClick: () -> Unit,
     onHistoryClick: () -> Unit,
     onNewChatClick: () -> Unit,
     onSettingsClick: () -> Unit
 ) {
     Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        ModelStatusPill(
+            modelName = modelName,
+            isModelConfigured = isModelConfigured,
+            agentEnabled = agentEnabled,
+            onClick = onModelClick,
+            modifier = Modifier.widthIn(max = 134.dp)
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            WatchCircleIconButton(
+                size = 34.dp,
+                onClick = onHistoryClick,
+                icon = { HistoryIcon(size = 14.dp) }
+            )
+            WatchCircleIconButton(
+                size = 34.dp,
+                onClick = onNewChatClick,
+                icon = { NewChatIcon(size = 14.dp) }
+            )
+            WatchCircleIconButton(
+                size = 34.dp,
+                onClick = onSettingsClick,
+                icon = { SettingsIcon(size = 14.dp) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun RectChatTopBar(
+    modelName: String,
+    isModelConfigured: Boolean,
+    agentEnabled: Boolean,
+    onModelClick: () -> Unit,
+    onHistoryClick: () -> Unit,
+    onNewChatClick: () -> Unit,
+    onSettingsClick: () -> Unit
+) {
+    val clockText by rememberClockString()
+    Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(WristMindColors.SurfaceLow)
-                    .border(
-                        width = 1.dp,
-                        color = if (isModelConfigured) WristMindColors.OutlineSubtle else WristMindColors.Warning.copy(alpha = 0.45f),
-                        shape = RoundedCornerShape(10.dp)
-                    )
-                    .clickable(onClick = onModelClick)
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(
-                            when {
-                                !isModelConfigured -> WristMindColors.Warning
-                                agentEnabled -> WristMindColors.Success
-                                else -> WristMindColors.TextTertiary
-                            }
-                        )
-                )
-                Text(
-                    text = modelName,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Medium,
-                    color = if (isModelConfigured) WristMindColors.TextPrimary else WristMindColors.Warning,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (showClock) {
-                val clockText by rememberClockString()
-                Text(
-                    text = clockText,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = WristMindColors.TextSecondary
-                )
-            }
+            ModelStatusPill(
+                modelName = modelName,
+                isModelConfigured = isModelConfigured,
+                agentEnabled = agentEnabled,
+                onClick = onModelClick,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            Text(
+                text = clockText,
+                style = MaterialTheme.typography.labelSmall,
+                color = WristMindColors.TextSecondary,
+                modifier = Modifier.padding(start = 6.dp)
+            )
         }
-
-        ChatQuickNavRow(
-            onHistoryClick = onHistoryClick,
-            onNewChatClick = onNewChatClick,
-            onSettingsClick = onSettingsClick
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            WatchTonalPillButton(
+                label = stringResource(R.string.nav_history),
+                height = 28.dp,
+                onClick = onHistoryClick,
+                modifier = Modifier.weight(1f)
+            )
+            WatchTonalPillButton(
+                label = stringResource(R.string.action_new_chat),
+                height = 28.dp,
+                onClick = onNewChatClick,
+                modifier = Modifier.weight(1f)
+            )
+            WatchTonalPillButton(
+                label = stringResource(R.string.nav_settings),
+                height = 28.dp,
+                onClick = onSettingsClick,
+                modifier = Modifier.weight(1f)
+            )
+        }
     }
 }
 
 @Composable
-private fun ChatQuickNavRow(
-    onHistoryClick: () -> Unit,
-    onNewChatClick: () -> Unit,
-    onSettingsClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        HeaderNavPill(
-            label = stringResource(R.string.nav_history),
-            onClick = onHistoryClick,
-            modifier = Modifier.weight(1f)
-        )
-        HeaderNavPill(
-            label = stringResource(R.string.action_new_chat),
-            onClick = onNewChatClick,
-            modifier = Modifier.weight(1f)
-        )
-        HeaderNavPill(
-            label = stringResource(R.string.nav_settings),
-            onClick = onSettingsClick,
-            modifier = Modifier.weight(1f)
-        )
-    }
-}
-
-@Composable
-private fun HeaderNavPill(
-    label: String,
+private fun ModelStatusPill(
+    modelName: String,
+    isModelConfigured: Boolean,
+    agentEnabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Box(
+    Row(
         modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(WristMindColors.Surface)
-            .border(1.dp, WristMindColors.OutlineSubtle, RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 4.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = WristMindColors.TextSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Clip
-        )
-    }
-}
-
-@Composable
-private fun ChatEmptyStateCard(
-    activeModelName: String?,
-    onNavigateLanConfig: () -> Unit,
-    onNavigateSettings: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 4.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(CircleShape)
             .background(WristMindColors.SurfaceLow)
-            .border(1.dp, WristMindColors.OutlineSubtle, RoundedCornerShape(14.dp))
-            .padding(horizontal = 12.dp, vertical = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = stringResource(R.string.welcome_title),
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = WristMindColors.TextPrimary,
-            textAlign = TextAlign.Center
+        Box(
+            modifier = Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(
+                    when {
+                        !isModelConfigured -> WristMindColors.Warning
+                        agentEnabled -> WristMindColors.Success
+                        else -> WristMindColors.TextTertiary
+                    }
+                )
         )
-
-        if (activeModelName == null) {
-            Text(
-                text = stringResource(R.string.welcome_need_config),
-                style = MaterialTheme.typography.bodySmall,
-                color = WristMindColors.TextSecondary,
-                textAlign = TextAlign.Center
-            )
-            Button(
-                onClick = onNavigateLanConfig,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(36.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = WristMindColors.Accent,
-                    contentColor = WristMindColors.OnAccent
-                )
-            ) {
-                Text(
-                    text = stringResource(R.string.nav_lan_config),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1
-                )
-            }
-            OutlinedButton(
-                onClick = onNavigateSettings,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(32.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
-            ) {
-                Text(
-                    text = stringResource(R.string.settings_import_json),
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1
-                )
-            }
-        } else {
-            Text(
-                text = "就绪 · $activeModelName",
-                style = MaterialTheme.typography.bodySmall,
-                color = WristMindColors.Accent,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = stringResource(R.string.welcome_ready_hint),
-                style = MaterialTheme.typography.bodyExtraSmall,
-                color = WristMindColors.TextSecondary,
-                textAlign = TextAlign.Center
-            )
-        }
+        Text(
+            text = modelName,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            color = if (isModelConfigured) WristMindColors.TextPrimary else WristMindColors.Warning,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

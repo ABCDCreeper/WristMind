@@ -15,30 +15,32 @@ import com.wristmind.app.data.config.FontScaleOption
 
 object WristMindColors {
     val Background = Color(0xFF000000)
-    val SurfaceLow = Color(0xFF15171A)
-    val Surface = Color(0xFF1A1E24)
-    val SurfaceHigh = Color(0xFF1F242B)
-    val SurfaceUserBubble = Color(0xFF132942)
-    val SurfaceCode = Color(0xFF0D1117)
+    val SurfaceLow = Color(0xFF14171C)
+    val Surface = Color(0xFF1C2028)
+    val SurfaceHigh = Color(0xFF272C36)
+    val SurfaceUserBubble = Color(0xFF2563EB)
+    val SurfaceCode = Color(0xFF11151C)
 
-    val Accent = Color(0xFF58A6FF)
-    val AccentDim = Color(0xFF2F6DB5)
-    val AccentContainer = Color(0xFF122B4A)
-    val OnAccent = Color(0xFF001428)
+    val PrimaryButton = Color(0xFF3578F6)
+    val Accent = Color(0xFF4D94FF)
+    val AccentBright = Color(0xFF7CB2FF)
+    val AccentDim = Color(0xFF2B5EA8)
+    val AccentContainer = Color(0xFF162C4E)
+    val OnAccent = Color(0xFFFFFFFF)
 
     val TextPrimary = Color(0xFFFFFFFF)
-    val TextSecondary = Color(0xFFA7B3C2)
-    val TextTertiary = Color(0xFF7D8A99)
+    val TextSecondary = Color(0xFFA0AEC0)
+    val TextTertiary = Color(0xFF6B7787)
 
-    val Outline = Color(0xFF333B46)
-    val OutlineSubtle = Color(0xFF232931)
+    val Outline = Color(0xFF2E3542)
+    val OutlineSubtle = Color(0xFF222731)
 
-    val Success = Color(0xFF4ADE80)
-    val SuccessContainer = Color(0xFF123020)
+    val Success = Color(0xFF34D399)
+    val SuccessContainer = Color(0xFF123023)
     val Warning = Color(0xFFFBBF24)
-    val Error = Color(0xFFFF6B6B)
-    val ErrorContainer = Color(0xFF3A1619)
-    val CodeText = Color(0xFF79C0FF)
+    val Error = Color(0xFFF87171)
+    val ErrorContainer = Color(0xFF3B1519)
+    val CodeText = Color(0xFF8EC5FF)
 }
 
 val LocalWristMindFontScale = staticCompositionLocalOf { 1.0f }
@@ -50,15 +52,15 @@ fun FontScaleOption.scaleFactor(): Float = when (this) {
 }
 
 private val WristMindColorScheme = ColorScheme(
-    primary = WristMindColors.Accent,
+    primary = WristMindColors.PrimaryButton,
     primaryDim = WristMindColors.AccentDim,
     primaryContainer = WristMindColors.AccentContainer,
     onPrimary = WristMindColors.OnAccent,
     onPrimaryContainer = WristMindColors.TextPrimary,
-    secondary = Color(0xFF8BBFFF),
+    secondary = WristMindColors.AccentBright,
     secondaryDim = Color(0xFF4D77A8),
     secondaryContainer = WristMindColors.SurfaceHigh,
-    onSecondary = WristMindColors.OnAccent,
+    onSecondary = Color(0xFF001428),
     onSecondaryContainer = WristMindColors.TextPrimary,
     tertiary = WristMindColors.Success,
     tertiaryDim = Color(0xFF29874D),

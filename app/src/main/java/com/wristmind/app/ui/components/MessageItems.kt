@@ -2,7 +2,6 @@ package com.wristmind.app.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +17,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -77,24 +78,14 @@ fun UserMessageBubble(
                 .widthIn(max = maxWidthDp)
                 .clip(
                     RoundedCornerShape(
-                        topStart = 14.dp,
-                        topEnd = 14.dp,
-                        bottomStart = 14.dp,
+                        topStart = 18.dp,
+                        topEnd = 18.dp,
+                        bottomStart = 18.dp,
                         bottomEnd = 4.dp
                     )
                 )
                 .background(WristMindColors.SurfaceUserBubble)
-                .border(
-                    width = 1.dp,
-                    color = WristMindColors.AccentDim.copy(alpha = 0.45f),
-                    shape = RoundedCornerShape(
-                        topStart = 14.dp,
-                        topEnd = 14.dp,
-                        bottomStart = 14.dp,
-                        bottomEnd = 4.dp
-                    )
-                )
-                .padding(horizontal = 10.dp, vertical = 7.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
             Text(
                 text = text,
@@ -117,11 +108,10 @@ fun ThinkingCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(16.dp))
             .background(WristMindColors.SurfaceLow)
-            .border(1.dp, WristMindColors.OutlineSubtle, RoundedCornerShape(10.dp))
             .clickable { expanded = !expanded }
-            .padding(horizontal = 9.dp, vertical = 6.dp)
+            .padding(horizontal = 11.dp, vertical = 8.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -132,6 +122,7 @@ fun ThinkingCard(
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                SparkleIcon(size = 11.dp, tint = WristMindColors.AccentBright)
                 Text(
                     text = if (isStreaming) {
                         stringResource(R.string.thinking_streaming)
@@ -140,7 +131,7 @@ fun ThinkingCard(
                     },
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Medium,
-                    color = WristMindColors.Accent
+                    color = WristMindColors.AccentBright
                 )
                 if (isStreaming) {
                     CircularProgressIndicator(
@@ -149,10 +140,10 @@ fun ThinkingCard(
                     )
                 }
             }
-            Text(
-                text = if (expanded) "▾" else "▸",
-                style = MaterialTheme.typography.labelSmall,
-                color = WristMindColors.TextSecondary
+            ChevronIcon(
+                expanded = expanded,
+                size = 11.dp,
+                tint = WristMindColors.TextSecondary
             )
         }
 
@@ -169,7 +160,7 @@ fun ThinkingCard(
 
         AnimatedVisibility(visible = expanded && reasoning.isNotBlank()) {
             Column {
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(5.dp))
                 Text(
                     text = reasoning.trim(),
                     style = MaterialTheme.typography.bodySmall,
@@ -192,28 +183,35 @@ fun ToolCallCard(
         extractArgumentSummary(trace.name, trace.arguments)
     }
 
-    val borderColor = when (trace.status) {
-        ToolCallStatus.RUNNING -> WristMindColors.AccentDim.copy(alpha = 0.65f)
-        ToolCallStatus.DONE -> WristMindColors.OutlineSubtle
-        ToolCallStatus.ERROR -> WristMindColors.Error.copy(alpha = 0.55f)
+    val containerColor = when (trace.status) {
+        ToolCallStatus.ERROR -> WristMindColors.ErrorContainer
+        ToolCallStatus.RUNNING -> WristMindColors.AccentContainer
+        ToolCallStatus.DONE -> WristMindColors.SurfaceLow
     }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(WristMindColors.SurfaceLow)
-            .border(1.dp, borderColor, RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(16.dp))
+            .background(containerColor)
             .clickable(enabled = !trace.resultPreview.isNullOrBlank() || trace.arguments.isNotBlank()) {
                 expanded = !expanded
             }
-            .padding(horizontal = 9.dp, vertical = 6.dp)
+            .padding(horizontal = 11.dp, vertical = 7.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            ToolGlyph(
+                toolName = trace.name,
+                tint = when (trace.status) {
+                    ToolCallStatus.ERROR -> WristMindColors.Error
+                    ToolCallStatus.RUNNING -> WristMindColors.AccentBright
+                    ToolCallStatus.DONE -> WristMindColors.Accent
+                }
+            )
             Text(
                 text = titleLabel,
                 style = MaterialTheme.typography.labelSmall,
@@ -242,12 +240,7 @@ fun ToolCallCard(
                     )
                 }
                 ToolCallStatus.DONE -> {
-                    Text(
-                        text = "✓",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = WristMindColors.Success
-                    )
+                    CheckIcon(size = 12.dp, tint = WristMindColors.Success)
                 }
                 ToolCallStatus.ERROR -> {
                     Text(
@@ -292,6 +285,17 @@ fun ToolCallCard(
     }
 }
 
+@Composable
+private fun ToolGlyph(toolName: String, tint: Color) {
+    when (toolName) {
+        WebSearchTool.TOOL_NAME -> SearchIcon(size = 12.dp, tint = tint)
+        CalculateTool.TOOL_NAME -> CalcIcon(size = 12.dp, tint = tint)
+        FetchWebpageTool.TOOL_NAME -> GlobeIcon(size = 12.dp, tint = tint)
+        TimeTool.TOOL_NAME -> ClockIcon(size = 12.dp, tint = tint)
+        else -> SparkleIcon(size = 12.dp, tint = tint)
+    }
+}
+
 fun LazyListScope.assistantMarkdownBlocks(
     messageId: String,
     blocks: List<RenderBlock>,
@@ -325,10 +329,10 @@ fun MarkdownBlockItem(
                 text = if (showStreamingCursor) "${block.text} ▍" else block.text,
                 style = style,
                 fontWeight = FontWeight.SemiBold,
-                color = if (block.level == 1) WristMindColors.Accent else WristMindColors.TextPrimary,
+                color = if (block.level == 1) WristMindColors.AccentBright else WristMindColors.TextPrimary,
                 modifier = modifier
                     .fillMaxWidth()
-                    .padding(top = 3.dp, bottom = 1.dp)
+                    .padding(top = 4.dp, bottom = 1.dp)
             )
         }
 
@@ -340,7 +344,9 @@ fun MarkdownBlockItem(
                 text = annotated,
                 style = MaterialTheme.typography.bodyMedium,
                 color = WristMindColors.TextPrimary,
-                modifier = modifier.fillMaxWidth()
+                modifier = modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 2.dp)
             )
         }
 
@@ -352,17 +358,16 @@ fun MarkdownBlockItem(
             Column(
                 modifier = modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(WristMindColors.SurfaceCode)
-                    .border(1.dp, WristMindColors.OutlineSubtle, RoundedCornerShape(8.dp))
-                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
             ) {
                 if (block.language.isNotBlank() || !block.isClosed) {
                     Text(
                         text = block.language.ifBlank { "code" },
                         style = MaterialTheme.typography.labelSmall,
                         color = WristMindColors.TextTertiary,
-                        modifier = Modifier.padding(bottom = 3.dp)
+                        modifier = Modifier.padding(bottom = 4.dp)
                     )
                 }
                 Box(
@@ -386,8 +391,10 @@ fun MarkdownBlockItem(
 
         is RenderBlock.BulletList -> {
             Column(
-                modifier = modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+                modifier = modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 block.items.forEachIndexed { idx, itemSpans ->
                     val isLastBullet = showStreamingCursor && idx == block.items.lastIndex
@@ -396,13 +403,13 @@ fun MarkdownBlockItem(
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.Top
                     ) {
                         Text(
                             text = "•",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = WristMindColors.Accent
+                            color = WristMindColors.AccentBright
                         )
                         Text(
                             text = itemText,
@@ -428,10 +435,10 @@ fun buildInlineAnnotatedString(
             fontFamily = if (span.code) FontFamily.Monospace else null,
             color = when {
                 span.code -> WristMindColors.CodeText
-                span.isLink -> WristMindColors.Accent
+                span.isLink -> WristMindColors.AccentBright
                 else -> WristMindColors.TextPrimary
             },
-            background = if (span.code) WristMindColors.SurfaceHigh else androidx.compose.ui.graphics.Color.Unspecified,
+            background = if (span.code) WristMindColors.SurfaceHigh else Color.Unspecified,
             textDecoration = if (span.isLink) TextDecoration.Underline else null
         )
         withStyle(style) {
@@ -439,7 +446,7 @@ fun buildInlineAnnotatedString(
         }
     }
     if (showCursor) {
-        withStyle(SpanStyle(color = WristMindColors.Accent, fontWeight = FontWeight.Bold)) {
+        withStyle(SpanStyle(color = WristMindColors.AccentBright, fontWeight = FontWeight.Bold)) {
             append(" ▍")
         }
     }
@@ -452,9 +459,9 @@ fun PartialResponseBadge(modifier: Modifier = Modifier) {
         style = MaterialTheme.typography.labelSmall,
         color = WristMindColors.Warning,
         modifier = modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(CircleShape)
             .background(WristMindColors.SurfaceLow)
-            .padding(horizontal = 6.dp, vertical = 2.dp)
+            .padding(horizontal = 9.dp, vertical = 3.dp)
     )
 }
 
@@ -463,8 +470,8 @@ fun StreamingLoadingRow(modifier: Modifier = Modifier) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(vertical = 4.dp, horizontal = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         CircularProgressIndicator(
@@ -486,18 +493,15 @@ fun InlineBannerCard(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(10.dp)
     val bgColor = if (isError) WristMindColors.ErrorContainer else WristMindColors.AccentContainer
-    val borderColor = if (isError) WristMindColors.Error.copy(alpha = 0.5f) else WristMindColors.AccentDim.copy(alpha = 0.5f)
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(shape)
+            .clip(RoundedCornerShape(16.dp))
             .background(bgColor)
-            .border(width = 1.dp, color = borderColor, shape = shape)
             .clickable(onClick = onDismiss)
-            .padding(horizontal = 9.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -522,7 +526,7 @@ private fun toolDisplayLabel(toolName: String): String = when (toolName) {
     CalculateTool.TOOL_NAME -> stringResource(R.string.tool_calculate)
     FetchWebpageTool.TOOL_NAME -> stringResource(R.string.tool_fetch_webpage)
     TimeTool.TOOL_NAME -> stringResource(R.string.tool_get_time)
-    else -> "🛠 $toolName"
+    else -> toolName
 }
 
 private fun extractArgumentSummary(toolName: String, rawArguments: String): String {

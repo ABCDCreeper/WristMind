@@ -1,19 +1,19 @@
 package com.wristmind.app.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -29,10 +29,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.wear.compose.material3.Button
-import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.OutlinedButton
 import androidx.wear.compose.material3.SwitchButton
 import androidx.wear.compose.material3.SwitchButtonDefaults
 import androidx.wear.compose.material3.Text
@@ -41,8 +38,13 @@ import com.wristmind.app.data.config.FontScaleOption
 import com.wristmind.app.ui.MainViewModel
 import com.wristmind.app.ui.ModelListItem
 import com.wristmind.app.ui.components.AdaptiveWatchListScaffold
+import com.wristmind.app.ui.components.CheckIcon
+import com.wristmind.app.ui.components.ImportIcon
 import com.wristmind.app.ui.components.InlineBannerCard
+import com.wristmind.app.ui.components.QrCodeIcon
 import com.wristmind.app.ui.components.RectWatchTitleBar
+import com.wristmind.app.ui.components.WatchPrimaryPillButton
+import com.wristmind.app.ui.components.WatchTonalPillButton
 import com.wristmind.app.ui.theme.WristMindColors
 
 @Composable
@@ -79,22 +81,19 @@ fun SettingsScreen(
         }
 
         item(key = "lan_config_cta") {
-            Button(
-                onClick = onNavigateLanConfig,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(38.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = WristMindColors.Accent,
-                    contentColor = WristMindColors.OnAccent
-                )
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = stringResource(R.string.nav_lan_config),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1
+                WatchPrimaryPillButton(
+                    label = stringResource(R.string.nav_lan_config),
+                    icon = { QrCodeIcon(size = 14.dp) },
+                    modifier = if (isRound) {
+                        Modifier.widthIn(min = 136.dp, max = 160.dp)
+                    } else {
+                        Modifier.fillMaxWidth()
+                    },
+                    onClick = onNavigateLanConfig
                 )
             }
         }
@@ -108,15 +107,16 @@ fun SettingsScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(WristMindColors.SurfaceLow)
-                        .border(1.dp, WristMindColors.OutlineSubtle, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = stringResource(R.string.settings_no_models),
                         style = MaterialTheme.typography.bodySmall,
-                        color = WristMindColors.TextSecondary
+                        color = WristMindColors.TextSecondary,
+                        textAlign = TextAlign.Center
                     )
                 }
             }
@@ -199,21 +199,19 @@ fun SettingsScreen(
         item(key = "import_local_json") {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                OutlinedButton(
-                    onClick = viewModel::importLocalJsonFile,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(36.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.settings_import_json),
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1
-                    )
-                }
+                WatchTonalPillButton(
+                    label = stringResource(R.string.settings_import_json),
+                    icon = { ImportIcon(size = 13.dp) },
+                    modifier = if (isRound) {
+                        Modifier.widthIn(min = 136.dp, max = 160.dp)
+                    } else {
+                        Modifier.fillMaxWidth()
+                    },
+                    onClick = viewModel::importLocalJsonFile
+                )
                 Text(
                     text = stringResource(R.string.settings_import_path_hint),
                     style = MaterialTheme.typography.bodyExtraSmall,
@@ -236,50 +234,49 @@ fun SettingsScreen(
 
         item(key = "clear_history_block") {
             if (!confirmClearHistory) {
-                Button(
-                    onClick = { confirmClearHistory = true },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(36.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = WristMindColors.ErrorContainer,
-                        contentColor = WristMindColors.Error
-                    )
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = stringResource(R.string.settings_clear_history),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1
+                    WatchPrimaryPillButton(
+                        label = stringResource(R.string.settings_clear_history),
+                        isDanger = true,
+                        height = 36.dp,
+                        modifier = if (isRound) {
+                            Modifier.widthIn(min = 120.dp, max = 148.dp)
+                        } else {
+                            Modifier.fillMaxWidth()
+                        },
+                        onClick = { confirmClearHistory = true }
                     )
                 }
             } else {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(WristMindColors.ErrorContainer)
-                        .border(1.dp, WristMindColors.Error.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
                         text = stringResource(R.string.settings_clear_confirm),
                         style = MaterialTheme.typography.labelSmall,
-                        color = WristMindColors.Error
+                        color = WristMindColors.Error,
+                        textAlign = TextAlign.Center
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(CircleShape)
                                 .background(WristMindColors.SurfaceHigh)
                                 .clickable { confirmClearHistory = false }
-                                .padding(vertical = 5.dp),
+                                .padding(vertical = 6.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -291,13 +288,13 @@ fun SettingsScreen(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(CircleShape)
                                 .background(WristMindColors.Error)
                                 .clickable {
                                     confirmClearHistory = false
                                     viewModel.clearAllHistory()
                                 }
-                                .padding(vertical = 5.dp),
+                                .padding(vertical = 6.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -324,10 +321,10 @@ private fun SettingsSectionTitle(title: String) {
         text = title,
         style = MaterialTheme.typography.labelSmall,
         fontWeight = FontWeight.SemiBold,
-        color = WristMindColors.Accent,
+        color = WristMindColors.AccentBright,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 4.dp, bottom = 1.dp)
+            .padding(top = 6.dp, start = 6.dp, bottom = 1.dp)
     )
 }
 
@@ -336,17 +333,15 @@ private fun ModelSwitcherRow(
     item: ModelListItem,
     onSelect: () -> Unit
 ) {
-    val borderColor = if (item.isActive) WristMindColors.Accent else WristMindColors.OutlineSubtle
     val bgColor = if (item.isActive) WristMindColors.AccentContainer else WristMindColors.SurfaceLow
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(bgColor)
-            .border(1.dp, borderColor, RoundedCornerShape(12.dp))
             .clickable(onClick = onSelect)
-            .padding(horizontal = 10.dp, vertical = 7.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -371,11 +366,9 @@ private fun ModelSwitcherRow(
             )
         }
         if (item.isActive) {
-            Text(
-                text = "✓",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = WristMindColors.Accent,
+            CheckIcon(
+                size = 14.dp,
+                tint = WristMindColors.AccentBright,
                 modifier = Modifier.padding(start = 6.dp)
             )
         }
@@ -396,8 +389,8 @@ private fun SettingsSwitchItem(
         colors = SwitchButtonDefaults.switchButtonColors(
             checkedContainerColor = WristMindColors.AccentContainer,
             checkedContentColor = WristMindColors.TextPrimary,
-            checkedThumbColor = WristMindColors.Accent,
-            checkedTrackColor = WristMindColors.AccentDim,
+            checkedThumbColor = WristMindColors.AccentBright,
+            checkedTrackColor = WristMindColors.PrimaryButton,
             uncheckedContainerColor = WristMindColors.SurfaceLow,
             uncheckedContentColor = WristMindColors.TextPrimary
         ),
@@ -434,22 +427,21 @@ private fun FontScaleSelectorRow(
     )
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(CircleShape)
+            .background(WristMindColors.SurfaceLow)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         for ((option, label) in options) {
             val isSelected = option == selected
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(CircleShape)
                     .background(
-                        if (isSelected) WristMindColors.Accent else WristMindColors.SurfaceLow
-                    )
-                    .border(
-                        width = 1.dp,
-                        color = if (isSelected) WristMindColors.Accent else WristMindColors.OutlineSubtle,
-                        shape = RoundedCornerShape(10.dp)
+                        if (isSelected) WristMindColors.PrimaryButton else WristMindColors.SurfaceLow
                     )
                     .clickable { onSelect(option) }
                     .padding(vertical = 7.dp),
@@ -458,8 +450,8 @@ private fun FontScaleSelectorRow(
                 Text(
                     text = label,
                     style = MaterialTheme.typography.labelMedium,
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                    color = if (isSelected) WristMindColors.OnAccent else WristMindColors.TextPrimary
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (isSelected) WristMindColors.OnAccent else WristMindColors.TextSecondary
                 )
             }
         }

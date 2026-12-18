@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -45,14 +46,15 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.wear.compose.material3.Button
-import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
 import com.wristmind.app.R
 import com.wristmind.app.ui.MainViewModel
 import com.wristmind.app.ui.components.RectWatchTitleBar
 import com.wristmind.app.ui.components.RectangularColumnScrollIndicator
+import com.wristmind.app.ui.components.SendIcon
+import com.wristmind.app.ui.components.SparkleIcon
+import com.wristmind.app.ui.components.WatchPrimaryPillButton
 import com.wristmind.app.ui.components.isRoundWatch
 import com.wristmind.app.ui.components.watchHorizontalPadding
 import com.wristmind.app.ui.components.watchRotaryScroll
@@ -120,16 +122,16 @@ fun ComposeInputScreen(
                     .verticalScroll(scrollState)
                     .watchRotaryScroll(scrollState, requestFocusOnResume = false)
                     .padding(
-                        top = if (isRound) 28.dp else 4.dp,
+                        top = if (isRound) 30.dp else 4.dp,
                         bottom = 6.dp
                     ),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (config.quickPrompts.isNotEmpty()) {
                     LazyRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        contentPadding = PaddingValues(horizontal = if (isRound) 24.dp else horizontalPadding + 2.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        contentPadding = PaddingValues(horizontal = if (isRound) 28.dp else horizontalPadding + 2.dp)
                     ) {
                         items(
                             items = config.quickPrompts,
@@ -137,9 +139,8 @@ fun ComposeInputScreen(
                         ) { qp ->
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(WristMindColors.SurfaceHigh)
-                                    .border(1.dp, WristMindColors.OutlineSubtle, RoundedCornerShape(10.dp))
+                                    .clip(CircleShape)
+                                    .background(WristMindColors.Surface)
                                     .clickable {
                                         if (qp.autoSend) {
                                             keyboardController?.hide()
@@ -162,12 +163,13 @@ fun ComposeInputScreen(
                                             }
                                         }
                                     }
-                                    .padding(horizontal = 9.dp, vertical = 5.dp)
+                                    .padding(horizontal = 11.dp, vertical = 6.dp)
                             ) {
                                 Text(
                                     text = qp.label,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = WristMindColors.Accent,
+                                    fontWeight = FontWeight.Medium,
+                                    color = WristMindColors.AccentBright,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -180,13 +182,15 @@ fun ComposeInputScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = horizontalPadding)
-                        .heightIn(min = 68.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .heightIn(min = 72.dp)
+                        .clip(RoundedCornerShape(20.dp))
                         .background(WristMindColors.SurfaceLow)
-                        .border(
-                            width = 1.dp,
-                            color = if (text.isNotEmpty()) WristMindColors.Accent else WristMindColors.Outline,
-                            shape = RoundedCornerShape(12.dp)
+                        .then(
+                            if (text.isNotEmpty()) {
+                                Modifier.border(1.dp, WristMindColors.AccentDim, RoundedCornerShape(20.dp))
+                            } else {
+                                Modifier
+                            }
                         )
                         .clickable {
                             runCatching {
@@ -194,7 +198,7 @@ fun ComposeInputScreen(
                                 keyboardController?.show()
                             }
                         }
-                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                        .padding(horizontal = 13.dp, vertical = 10.dp)
                 ) {
                     if (text.isEmpty()) {
                         Text(
@@ -208,12 +212,12 @@ fun ComposeInputScreen(
                         onValueChange = { text = it },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(end = if (text.isNotEmpty()) 20.dp else 0.dp)
+                            .padding(end = if (text.isNotEmpty()) 24.dp else 0.dp)
                             .focusRequester(focusRequester),
                         textStyle = MaterialTheme.typography.bodyMedium.copy(
                             color = WristMindColors.TextPrimary
                         ),
-                        cursorBrush = SolidColor(WristMindColors.Accent),
+                        cursorBrush = SolidColor(WristMindColors.AccentBright),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(
                             onSend = { submitCurrentText() }
@@ -225,10 +229,10 @@ fun ComposeInputScreen(
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(CircleShape)
                                 .background(WristMindColors.SurfaceHigh)
                                 .clickable { text = "" }
-                                .padding(horizontal = 5.dp, vertical = 2.dp)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
                         ) {
                             Text(
                                 text = "✕",
@@ -255,61 +259,47 @@ fun ComposeInputScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(
-                    start = if (isRound) (if (isImeVisible) 22.dp else 36.dp) else horizontalPadding,
-                    end = if (isRound) (if (isImeVisible) 22.dp else 36.dp) else horizontalPadding,
+                    start = if (isRound) (if (isImeVisible) 22.dp else 34.dp) else horizontalPadding,
+                    end = if (isRound) (if (isImeVisible) 22.dp else 34.dp) else horizontalPadding,
                     top = 4.dp,
-                    bottom = if (isRound) (if (isImeVisible) 8.dp else 24.dp) else 6.dp
+                    bottom = if (isRound) (if (isImeVisible) 8.dp else 22.dp) else 6.dp
                 ),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
+            Row(
                 modifier = Modifier
-                    .height(34.dp)
-                    .clip(RoundedCornerShape(17.dp))
+                    .height(36.dp)
+                    .clip(CircleShape)
                     .background(
-                        if (agentEnabled) WristMindColors.AccentContainer else WristMindColors.SurfaceLow
-                    )
-                    .border(
-                        width = 1.dp,
-                        color = if (agentEnabled) WristMindColors.AccentDim else WristMindColors.OutlineSubtle,
-                        shape = RoundedCornerShape(17.dp)
+                        if (agentEnabled) WristMindColors.AccentContainer else WristMindColors.Surface
                     )
                     .clickable { agentEnabled = !agentEnabled }
-                    .padding(horizontal = 10.dp),
-                contentAlignment = Alignment.Center
+                    .padding(horizontal = 11.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                SparkleIcon(
+                    size = 11.dp,
+                    tint = if (agentEnabled) WristMindColors.AccentBright else WristMindColors.TextTertiary
+                )
                 Text(
-                    text = stringResource(if (agentEnabled) R.string.agent_on else R.string.agent_off),
-                    style = MaterialTheme.typography.labelSmall,
+                    text = if (agentEnabled) "开" else "关",
+                    style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Medium,
-                    color = if (agentEnabled) WristMindColors.Accent else WristMindColors.TextSecondary,
+                    color = if (agentEnabled) WristMindColors.AccentBright else WristMindColors.TextSecondary,
                     maxLines = 1
                 )
             }
 
-            Button(
-                onClick = ::submitCurrentText,
+            WatchPrimaryPillButton(
+                label = stringResource(R.string.action_send),
                 enabled = text.isNotBlank(),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(34.dp),
-                shape = RoundedCornerShape(17.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = WristMindColors.Accent,
-                    contentColor = WristMindColors.OnAccent,
-                    disabledContainerColor = WristMindColors.SurfaceHigh,
-                    disabledContentColor = WristMindColors.TextTertiary
-                )
-            ) {
-                Text(
-                    text = stringResource(R.string.action_send),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1
-                )
-            }
+                height = 36.dp,
+                modifier = Modifier.weight(1f),
+                icon = { SendIcon(size = 14.dp) },
+                onClick = ::submitCurrentText
+            )
         }
     }
 }

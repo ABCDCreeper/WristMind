@@ -1,19 +1,19 @@
 package com.wristmind.app.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -29,8 +29,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.wear.compose.material3.Button
-import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
 import com.wristmind.app.R
@@ -38,7 +36,10 @@ import com.wristmind.app.data.db.ConversationEntity
 import com.wristmind.app.ui.MainViewModel
 import com.wristmind.app.ui.components.AdaptiveEdgeAction
 import com.wristmind.app.ui.components.AdaptiveWatchListScaffold
+import com.wristmind.app.ui.components.NewChatIcon
 import com.wristmind.app.ui.components.RectWatchTitleBar
+import com.wristmind.app.ui.components.TrashIcon
+import com.wristmind.app.ui.components.WatchPrimaryPillButton
 import com.wristmind.app.ui.theme.WristMindColors
 import java.time.Instant
 import java.time.ZoneId
@@ -63,30 +64,19 @@ fun HistoryScreen(
         },
         roundEdgeButton = {
             AdaptiveEdgeAction(
-                label = "+ ${stringResource(R.string.action_new_chat)}",
+                label = stringResource(R.string.action_new_chat),
+                icon = { NewChatIcon(size = 13.dp) },
                 onClick = onNewChat
             )
         },
         rectBottomBar = {
-            Button(
-                onClick = onNewChat,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(36.dp),
-                shape = RoundedCornerShape(18.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = WristMindColors.Accent,
-                    contentColor = WristMindColors.OnAccent
-                )
-            ) {
-                Text(
-                    text = "+ ${stringResource(R.string.action_new_chat)}",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1
-                )
-            }
+            WatchPrimaryPillButton(
+                label = stringResource(R.string.action_new_chat),
+                height = 36.dp,
+                modifier = Modifier.fillMaxWidth(),
+                icon = { NewChatIcon(size = 13.dp) },
+                onClick = onNewChat
+            )
         }
     ) { isRound ->
         if (isRound) {
@@ -104,33 +94,12 @@ fun HistoryScreen(
             }
         }
 
-        item(key = "history_new_chat_top") {
-            Button(
-                onClick = onNewChat,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(34.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = WristMindColors.AccentContainer,
-                    contentColor = WristMindColors.Accent
-                )
-            ) {
-                Text(
-                    text = "+ ${stringResource(R.string.action_new_chat)}",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1
-                )
-            }
-        }
-
         if (conversations.isEmpty()) {
             item(key = "history_empty") {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 20.dp),
+                        .padding(vertical = 26.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -177,23 +146,21 @@ private fun HistoryConversationCard(
     onCancelDelete: () -> Unit,
     onConfirmDelete: () -> Unit
 ) {
-    val borderColor = if (isActive) WristMindColors.AccentDim else WristMindColors.OutlineSubtle
-    val containerColor = if (isActive) WristMindColors.Surface else WristMindColors.SurfaceLow
+    val containerColor = if (isActive) WristMindColors.AccentContainer else WristMindColors.SurfaceLow
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(containerColor)
-            .border(1.dp, borderColor, RoundedCornerShape(12.dp))
             .clickable(enabled = !isConfirmingDelete, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Top
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Column(
                 modifier = Modifier.weight(1f),
@@ -220,7 +187,7 @@ private fun HistoryConversationCard(
                         Text(
                             text = "当前",
                             style = MaterialTheme.typography.labelSmall,
-                            color = WristMindColors.Accent
+                            color = WristMindColors.AccentBright
                         )
                     }
                 }
@@ -229,17 +196,14 @@ private fun HistoryConversationCard(
             if (!isConfirmingDelete) {
                 Box(
                     modifier = Modifier
-                        .padding(start = 6.dp)
-                        .clip(RoundedCornerShape(7.dp))
+                        .padding(start = 8.dp)
+                        .size(30.dp)
+                        .clip(CircleShape)
                         .background(WristMindColors.SurfaceHigh)
-                        .clickable(onClick = onRequestDelete)
-                        .padding(horizontal = 7.dp, vertical = 4.dp)
+                        .clickable(onClick = onRequestDelete),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = stringResource(R.string.action_delete),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = WristMindColors.TextSecondary
-                    )
+                    TrashIcon(size = 13.dp, tint = WristMindColors.TextSecondary)
                 }
             }
         }
@@ -247,7 +211,7 @@ private fun HistoryConversationCard(
         if (isConfirmingDelete) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
@@ -258,10 +222,10 @@ private fun HistoryConversationCard(
                 )
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(7.dp))
+                        .clip(CircleShape)
                         .background(WristMindColors.SurfaceHigh)
                         .clickable(onClick = onCancelDelete)
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Text(
                         text = stringResource(R.string.action_cancel),
@@ -271,17 +235,16 @@ private fun HistoryConversationCard(
                 }
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(WristMindColors.ErrorContainer)
-                        .border(1.dp, WristMindColors.Error.copy(alpha = 0.6f), RoundedCornerShape(7.dp))
+                        .clip(CircleShape)
+                        .background(WristMindColors.Error)
                         .clickable(onClick = onConfirmDelete)
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = stringResource(R.string.action_confirm),
+                        text = stringResource(R.string.action_delete),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = WristMindColors.Error
+                        color = WristMindColors.Background
                     )
                 }
             }
@@ -289,7 +252,7 @@ private fun HistoryConversationCard(
     }
 }
 
-private val shortDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MM/dd")
+private val DATE_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd")
 
 private fun formatRelativeTime(timestampMs: Long): String {
     val diffMs = (System.currentTimeMillis() - timestampMs).coerceAtLeast(0L)
@@ -297,14 +260,13 @@ private fun formatRelativeTime(timestampMs: Long): String {
     val hours = diffMs / 3_600_000L
     val days = diffMs / 86_400_000L
     return when {
-        minutes < 1L -> "刚刚"
-        minutes < 60L -> "${minutes}分钟前"
-        hours < 24L -> "${hours}小时前"
-        days == 1L -> "昨天"
-        days < 7L -> "${days}天前"
+        minutes < 1 -> "刚刚"
+        minutes < 60 -> "${minutes}分钟前"
+        hours < 24 -> "${hours}小时前"
+        days < 7 -> "${days}天前"
         else -> Instant.ofEpochMilli(timestampMs)
             .atZone(ZoneId.systemDefault())
             .toLocalDate()
-            .format(shortDateFormatter)
+            .format(DATE_FORMATTER)
     }
 }

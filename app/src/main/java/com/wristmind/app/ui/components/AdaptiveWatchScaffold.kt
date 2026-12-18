@@ -3,6 +3,7 @@ package com.wristmind.app.ui.components
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,11 +14,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -26,10 +31,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.CornerRadius
@@ -41,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -49,6 +55,7 @@ import androidx.wear.compose.foundation.rotary.rotaryScrollable
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.EdgeButton
 import androidx.wear.compose.material3.EdgeButtonSize
+import androidx.wear.compose.material3.LocalContentColor
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.ScrollIndicator
@@ -64,7 +71,7 @@ import java.time.format.DateTimeFormatter
 @Composable
 fun isRoundWatch(): Boolean = LocalConfiguration.current.isScreenRound
 
-fun watchHorizontalPadding(isRound: Boolean): Dp = if (isRound) 16.dp else 8.dp
+fun watchHorizontalPadding(isRound: Boolean): Dp = if (isRound) 14.dp else 8.dp
 
 /**
  * Wires hardware bezel/crown rotary events smoothly to any [ScrollableState]
@@ -107,6 +114,237 @@ fun Modifier.watchRotaryScroll(
 }
 
 /**
+ * Centered One UI 8 Watch stadium primary pill button (never left-aligned).
+ */
+@Composable
+fun WatchPrimaryPillButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    height: Dp = 40.dp,
+    isDanger: Boolean = false,
+    enabled: Boolean = true,
+    icon: (@Composable () -> Unit)? = null
+) {
+    val containerColor = when {
+        !enabled -> WristMindColors.SurfaceHigh
+        isDanger -> WristMindColors.ErrorContainer
+        else -> WristMindColors.PrimaryButton
+    }
+    val contentColor = when {
+        !enabled -> WristMindColors.TextTertiary
+        isDanger -> WristMindColors.Error
+        else -> WristMindColors.OnAccent
+    }
+
+    Box(
+        modifier = modifier
+            .height(height)
+            .clip(CircleShape)
+            .background(containerColor)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        androidx.compose.runtime.CompositionLocalProvider(LocalContentColor provides contentColor) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                icon?.invoke()
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = contentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Centered One UI 8 Watch tonal stadium pill button.
+ */
+@Composable
+fun WatchTonalPillButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    height: Dp = 36.dp,
+    containerColor: Color = WristMindColors.Surface,
+    contentColor: Color = WristMindColors.TextPrimary,
+    icon: (@Composable () -> Unit)? = null
+) {
+    Box(
+        modifier = modifier
+            .height(height)
+            .clip(CircleShape)
+            .background(containerColor)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        androidx.compose.runtime.CompositionLocalProvider(LocalContentColor provides contentColor) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                icon?.invoke()
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = contentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Circular tonal icon button for One UI 8 Watch action clusters.
+ */
+@Composable
+fun WatchCircleIconButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 40.dp,
+    containerColor: Color = WristMindColors.Surface,
+    contentColor: Color = WristMindColors.TextPrimary,
+    labelBelow: String? = null,
+    icon: @Composable () -> Unit
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(containerColor)
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center
+        ) {
+            androidx.compose.runtime.CompositionLocalProvider(LocalContentColor provides contentColor) {
+                icon()
+            }
+        }
+        if (labelBelow != null) {
+            Text(
+                text = labelBelow,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                color = WristMindColors.TextSecondary,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+/**
+ * Single-screen non-overflowing adaptive scaffold (used for Chat empty/welcome states).
+ */
+@Composable
+fun AdaptiveWatchStaticScaffold(
+    modifier: Modifier = Modifier,
+    rectTopBar: (@Composable () -> Unit)? = null,
+    roundEdgeButton: (@Composable BoxScope.() -> Unit)? = null,
+    rectBottomBar: (@Composable () -> Unit)? = null,
+    content: @Composable BoxScope.(isRound: Boolean) -> Unit
+) {
+    val isRound = isRoundWatch()
+    val horizontalPadding = watchHorizontalPadding(isRound)
+
+    if (isRound) {
+        val padding = PaddingValues(
+            start = horizontalPadding,
+            end = horizontalPadding,
+            top = 28.dp,
+            bottom = if (roundEdgeButton != null) 4.dp else 22.dp
+        )
+        if (roundEdgeButton != null) {
+            val dummyListState = rememberLazyListState()
+            ScreenScaffold(
+                scrollState = dummyListState,
+                edgeButton = roundEdgeButton,
+                modifier = modifier
+                    .fillMaxSize()
+                    .background(WristMindColors.Background),
+                contentPadding = padding,
+                timeText = {
+                    TimeText { time -> timeTextCurvedText(time) }
+                }
+            ) { innerPadding ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    content(true)
+                }
+            }
+        } else {
+            ScreenScaffold(
+                modifier = modifier
+                    .fillMaxSize()
+                    .background(WristMindColors.Background),
+                contentPadding = padding,
+                timeText = {
+                    TimeText { time -> timeTextCurvedText(time) }
+                }
+            ) { innerPadding ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    content(true)
+                }
+            }
+        }
+    } else {
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .background(WristMindColors.Background)
+        ) {
+            if (rectTopBar != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = horizontalPadding, end = horizontalPadding, top = 6.dp, bottom = 4.dp)
+                ) {
+                    rectTopBar()
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = horizontalPadding)
+            ) {
+                content(false)
+            }
+            if (rectBottomBar != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = horizontalPadding, end = horizontalPadding, top = 2.dp, bottom = 6.dp)
+                ) {
+                    rectBottomBar()
+                }
+            }
+        }
+    }
+}
+
+/**
  * Adaptive dual-watch scaffold for scrollable `LazyColumn` screens:
  * - Round (`Galaxy Watch 6`): Wear M3 [ScreenScaffold], curved [TimeText], curved [ScrollIndicator],
  *   circular safe horizontal/vertical padding, and optional bottom [EdgeButton].
@@ -121,7 +359,7 @@ fun AdaptiveWatchListScaffold(
     roundEdgeButton: (@Composable BoxScope.() -> Unit)? = null,
     rectBottomBar: (@Composable () -> Unit)? = null,
     overlayContent: (@Composable BoxScope.(PaddingValues) -> Unit)? = null,
-    verticalArrangement: Arrangement.Vertical = Arrangement.spacedBy(6.dp),
+    verticalArrangement: Arrangement.Vertical = Arrangement.spacedBy(8.dp),
     content: LazyListScope.(isRound: Boolean) -> Unit
 ) {
     val isRound = isRoundWatch()
@@ -131,8 +369,8 @@ fun AdaptiveWatchListScaffold(
         val roundBasePadding = PaddingValues(
             start = horizontalPadding,
             end = horizontalPadding,
-            top = 28.dp,
-            bottom = if (roundEdgeButton != null) 10.dp else 28.dp
+            top = 34.dp,
+            bottom = if (roundEdgeButton != null) 10.dp else 36.dp
         )
         if (roundEdgeButton != null) {
             ScreenScaffold(
@@ -274,9 +512,9 @@ fun RectWatchTitleBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(CircleShape)
             .background(WristMindColors.SurfaceLow)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(horizontal = 12.dp, vertical = 5.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -390,18 +628,17 @@ private fun VerticalBarIndicatorCanvas(
 }
 
 /**
- * Adaptive primary bottom dock button:
- * - Round: Wear M3 [EdgeButton] hugging the bottom arc.
- * - Rectangular: Full-width compact bottom pill dock.
+ * Adaptive primary bottom dock button hugging the bottom curve on round watches.
  */
 @Composable
 fun AdaptiveEdgeAction(
     label: String,
     isDanger: Boolean = false,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    icon: (@Composable () -> Unit)? = null
 ) {
-    val containerColor = if (isDanger) WristMindColors.ErrorContainer else WristMindColors.Accent
+    val containerColor = if (isDanger) WristMindColors.ErrorContainer else WristMindColors.PrimaryButton
     val contentColor = if (isDanger) WristMindColors.Error else WristMindColors.OnAccent
 
     EdgeButton(
@@ -413,11 +650,20 @@ fun AdaptiveEdgeAction(
             contentColor = contentColor
         )
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1
-        )
+        androidx.compose.runtime.CompositionLocalProvider(LocalContentColor provides contentColor) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                icon?.invoke()
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = contentColor,
+                    maxLines = 1
+                )
+            }
+        }
     }
 }

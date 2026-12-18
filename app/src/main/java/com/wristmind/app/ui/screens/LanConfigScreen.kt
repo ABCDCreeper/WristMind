@@ -5,12 +5,10 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,7 +16,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -41,12 +41,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.wear.compose.material3.Button
-import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.CircularProgressIndicator
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
@@ -54,7 +53,9 @@ import com.wristmind.app.R
 import com.wristmind.app.lan.QrMatrix
 import com.wristmind.app.ui.MainViewModel
 import com.wristmind.app.ui.components.AdaptiveWatchListScaffold
+import com.wristmind.app.ui.components.CheckIcon
 import com.wristmind.app.ui.components.RectWatchTitleBar
+import com.wristmind.app.ui.components.WatchPrimaryPillButton
 import com.wristmind.app.ui.components.isRoundWatch
 import com.wristmind.app.ui.theme.WristMindColors
 import java.net.Inet4Address
@@ -115,7 +116,7 @@ fun LanConfigScreen(
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 QrMatrixCanvas(
                     matrix = lanState.qrMatrix!!,
@@ -157,12 +158,11 @@ fun LanConfigScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(20.dp))
                         .background(WristMindColors.SurfaceLow)
-                        .border(1.dp, WristMindColors.OutlineSubtle, RoundedCornerShape(12.dp))
-                        .padding(12.dp),
+                        .padding(14.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
                         text = stringResource(R.string.lan_no_wifi),
@@ -176,23 +176,12 @@ fun LanConfigScreen(
                         color = WristMindColors.TextSecondary,
                         textAlign = TextAlign.Center
                     )
-                    Button(
-                        onClick = { refreshTick++ },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(34.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = WristMindColors.Accent,
-                            contentColor = WristMindColors.OnAccent
-                        )
-                    ) {
-                        Text(
-                            text = stringResource(R.string.lan_redetect),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
+                    WatchPrimaryPillButton(
+                        label = stringResource(R.string.lan_redetect),
+                        height = 36.dp,
+                        modifier = Modifier.widthIn(min = 120.dp, max = 148.dp),
+                        onClick = { refreshTick++ }
+                    )
                 }
             }
         } else if (lanState.error != null) {
@@ -200,12 +189,11 @@ fun LanConfigScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(20.dp))
                         .background(WristMindColors.ErrorContainer)
-                        .border(1.dp, WristMindColors.Error.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
-                        .padding(10.dp),
+                        .padding(12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
                         text = lanState.error!!,
@@ -213,16 +201,11 @@ fun LanConfigScreen(
                         color = WristMindColors.Error,
                         textAlign = TextAlign.Center
                     )
-                    Button(
-                        onClick = { viewModel.startLanServer(wifiIp) },
-                        modifier = Modifier.height(32.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.action_retry),
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    }
+                    WatchPrimaryPillButton(
+                        label = stringResource(R.string.action_retry),
+                        height = 34.dp,
+                        onClick = { viewModel.startLanServer(wifiIp) }
+                    )
                 }
             }
         } else if (lanState.notice != null && lanState.session == null) {
@@ -230,10 +213,9 @@ fun LanConfigScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(20.dp))
                         .background(WristMindColors.SurfaceLow)
-                        .border(1.dp, WristMindColors.OutlineSubtle, RoundedCornerShape(12.dp))
-                        .padding(10.dp),
+                        .padding(12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -243,23 +225,11 @@ fun LanConfigScreen(
                         color = WristMindColors.Warning,
                         textAlign = TextAlign.Center
                     )
-                    Button(
-                        onClick = { viewModel.startLanServer(wifiIp) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(34.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = WristMindColors.Accent,
-                            contentColor = WristMindColors.OnAccent
-                        )
-                    ) {
-                        Text(
-                            text = stringResource(R.string.action_retry),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
+                    WatchPrimaryPillButton(
+                        label = stringResource(R.string.action_retry),
+                        height = 34.dp,
+                        onClick = { viewModel.startLanServer(wifiIp) }
+                    )
                 }
             }
         } else {
@@ -269,7 +239,7 @@ fun LanConfigScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 24.dp),
+                            .padding(vertical = 28.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(24.dp))
@@ -279,36 +249,41 @@ fun LanConfigScreen(
                 if (lanState.syncCount > 0) {
                     item(key = "lan_synced_badge") {
                         Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(WristMindColors.SuccessContainer)
-                                .border(1.dp, WristMindColors.Success.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
-                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = "✓ 已同步 (${lanState.syncCount})",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = WristMindColors.Success
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(WristMindColors.SuccessContainer)
+                                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CheckIcon(size = 12.dp, tint = WristMindColors.Success)
+                                Text(
+                                    text = "已同步 (${lanState.syncCount})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = WristMindColors.Success
+                                )
+                            }
                         }
                     }
                 }
 
                 item(key = "lan_qr_box") {
-                    val qrDisplaySize = if (round) 108.dp else 118.dp
+                    val qrDisplaySize = if (round) 108.dp else 120.dp
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         val matrix = lanState.qrMatrix
                         if (matrix != null) {
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(RoundedCornerShape(14.dp))
                                     .clickable { isQrZoomed = true }
                             ) {
                                 QrMatrixCanvas(
@@ -332,19 +307,17 @@ fun LanConfigScreen(
                     }
                 }
 
-                item(key = "lan_pin_url_card") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(WristMindColors.SurfaceLow)
-                            .border(1.dp, WristMindColors.OutlineSubtle, RoundedCornerShape(12.dp))
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                item(key = "lan_pin_pill") {
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center
                     ) {
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(WristMindColors.AccentContainer)
+                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
@@ -355,27 +328,44 @@ fun LanConfigScreen(
                             Text(
                                 text = session.pin,
                                 style = MaterialTheme.typography.titleMedium.copy(
-                                    fontFamily = FontFamily.Monospace
+                                    fontFamily = FontFamily.Monospace,
+                                    letterSpacing = 2.sp
                                 ),
                                 fontWeight = FontWeight.Bold,
-                                color = WristMindColors.Accent
+                                color = WristMindColors.AccentBright
                             )
                         }
-                        Text(
-                            text = session.plainUrl,
-                            style = MaterialTheme.typography.bodyExtraSmall.copy(
-                                fontFamily = FontFamily.Monospace
-                            ),
-                            color = WristMindColors.TextPrimary,
-                            textAlign = TextAlign.Center
-                        )
+                    }
+                }
+
+                item(key = "lan_url_pill") {
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(WristMindColors.SurfaceLow)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = session.plainUrl,
+                                style = MaterialTheme.typography.bodyExtraSmall.copy(
+                                    fontFamily = FontFamily.Monospace
+                                ),
+                                color = WristMindColors.TextPrimary,
+                                textAlign = TextAlign.Center
+                            )
+                        }
                     }
                 }
             }
         }
 
         item(key = "lan_bottom_spacer") {
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(4.dp))
         }
     }
 }
@@ -389,9 +379,9 @@ private fun QrMatrixCanvas(
     Canvas(
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(Color.White)
-            .padding(6.dp)
+            .padding(7.dp)
     ) {
         val grid = matrix.size
         if (grid <= 0) return@Canvas

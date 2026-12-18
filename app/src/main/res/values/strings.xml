@@ -10,6 +10,7 @@
     <string name="nav_lan_config">局域网配置</string>
 
     <string name="action_input">输入</string>
+    <string name="action_ask">提问</string>
     <string name="action_send">发送</string>
     <string name="action_stop">停止</string>
     <string name="action_new_chat">新对话</string>
@@ -22,7 +23,9 @@
     <string name="model_unconfigured">未配置模型</string>
     <string name="welcome_title">WristMind</string>
     <string name="welcome_need_config">先配置模型即可开始对话</string>
-    <string name="welcome_ready_hint">点下方「输入」提问</string>
+    <string name="welcome_scan_hint">扫码连 Wi-Fi 配模型</string>
+    <string name="welcome_ready_hint">点下方「提问」开始</string>
+    <string name="action_import_short">导入</string>
 
     <string name="input_placeholder">输入问题…</string>
     <string name="input_title">写消息</string>
@@ -33,10 +36,10 @@
     <string name="thinking_streaming">思考中…</string>
     <string name="partial_badge">已停止 · 部分回答</string>
 
-    <string name="tool_web_search">🔍 搜索</string>
-    <string name="tool_calculate">🧮 计算</string>
-    <string name="tool_fetch_webpage">📄 读网页</string>
-    <string name="tool_get_time">🕒 时间</string>
+    <string name="tool_web_search">搜索</string>
+    <string name="tool_calculate">计算</string>
+    <string name="tool_fetch_webpage">读网页</string>
+    <string name="tool_get_time">时间</string>
 
     <string name="history_title">历史会话</string>
     <string name="history_empty">暂无历史对话</string>
