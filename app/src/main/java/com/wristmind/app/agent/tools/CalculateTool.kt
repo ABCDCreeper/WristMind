@@ -1,8 +1,6 @@
 package com.wristmind.app.agent.tools
 
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -13,10 +11,22 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Future
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.resume
 
 class CalculateTool(
     private val timeoutMs: Long = DEFAULT_TIMEOUT_MS,
-    private val dispatcher: CoroutineDispatcher = Dispatchers.Default
+    private val evaluator: (expression: String, precision: Int) -> Result<String> = MathEngine::evaluate,
+    private val executor: ExecutorService = DEFAULT_EXECUTOR
 ) : AgentTool {
 
     override val name: String = TOOL_NAME
@@ -72,9 +82,7 @@ class CalculateTool(
         }
 
         val evaluated = withTimeoutOrNull(timeoutMs) {
-            withContext(dispatcher) {
-                MathEngine.evaluate(expression, precision)
-            }
+            awaitEvaluation(expression, precision)
         } ?: return ToolExecutionResult(
             output = "Calculation timed out after ${timeoutMs}ms",
             isError = true
@@ -91,9 +99,62 @@ class CalculateTool(
         )
     }
 
+    private suspend fun awaitEvaluation(expression: String, precision: Int): Result<String> =
+        suspendCancellableCoroutine { cont ->
+            val completed = AtomicBoolean(false)
+            val futureRef = AtomicReference<Future<*>?>(null)
+
+            cont.invokeOnCancellation {
+                completed.set(true)
+                futureRef.get()?.cancel(true)
+            }
+
+            val submitted = try {
+                executor.submit {
+                    val result = try {
+                        evaluator(expression, precision)
+                    } catch (e: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        Result.failure(e)
+                    } catch (e: Exception) {
+                        Result.failure(e)
+                    }
+                    if (completed.compareAndSet(false, true) && cont.isActive) {
+                        cont.resume(result)
+                    }
+                }
+            } catch (e: RejectedExecutionException) {
+                if (completed.compareAndSet(false, true) && cont.isActive) {
+                    cont.resume(Result.failure(e))
+                }
+                return@suspendCancellableCoroutine
+            }
+
+            futureRef.set(submitted)
+            if (cont.isCancelled) {
+                submitted.cancel(true)
+            }
+        }
+
     companion object {
         const val TOOL_NAME = "calculate"
         const val DEFAULT_TIMEOUT_MS = 1_000L
         const val DEFAULT_PRECISION = 12
+
+        private val THREAD_COUNTER = AtomicInteger(1)
+        private val DEFAULT_EXECUTOR: ExecutorService = ThreadPoolExecutor(
+            2,
+            2,
+            30L,
+            TimeUnit.SECONDS,
+            LinkedBlockingQueue(),
+            ThreadFactory { runnable ->
+                Thread(runnable, "wristmind-calc-${THREAD_COUNTER.getAndIncrement()}").apply {
+                    isDaemon = true
+                }
+            }
+        ).apply {
+            allowCoreThreadTimeOut(true)
+        }
     }
 }

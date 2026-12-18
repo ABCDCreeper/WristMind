@@ -12,9 +12,16 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType
 import okhttp3.OkHttpClient
+import okhttp3.ResponseBody
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okio.Buffer
+import okio.BufferedSource
+import okio.Source
+import okio.Timeout
+import okio.buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -24,6 +31,9 @@ import java.time.Clock
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneId
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.system.measureTimeMillis
 
 class ToolsTest {
 
@@ -558,5 +568,136 @@ class ToolsTest {
         } finally {
             server.shutdown()
         }
+    }
+
+    @Test
+    fun calculateTool_timesOutPromptlyOnSlowBlockingEvaluation() = runBlocking {
+        val releaseLatch = CountDownLatch(1)
+        val slowTool = CalculateTool(
+            timeoutMs = 50L,
+            evaluator = { _, _ ->
+                // Uninterruptible wait loop ignoring Thread.interrupt() up to 2s or latch release
+                val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(2_000L)
+                while (releaseLatch.count > 0 && System.nanoTime() < deadline) {
+                    try {
+                        releaseLatch.await(20, TimeUnit.MILLISECONDS)
+                    } catch (_: InterruptedException) {
+                        // Intentionally ignore interrupt to simulate pure CPU loop without checkpoints
+                    }
+                }
+                Result.success("42")
+            }
+        )
+
+        val result: ToolExecutionResult
+        val elapsedMs = measureTimeMillis {
+            result = slowTool.execute(buildJsonObject { put("expression", "1 + 1") })
+        }
+        releaseLatch.countDown()
+
+        assertTrue("Expected timeout error result", result.isError)
+        assertTrue("Expected timeout message, got: ${result.output}", result.output.contains("timed out", ignoreCase = true))
+        assertTrue("Expected prompt return (< 300ms) on 50ms timeout, took ${elapsedMs}ms", elapsedMs < 300L)
+
+        // Normal evaluation continues working after a timeout
+        val fastTool = CalculateTool(timeoutMs = 500L)
+        val okResult = fastTool.execute(buildJsonObject { put("expression", "6 * 7") })
+        assertFalse(okResult.isError)
+        assertEquals("42", okResult.output)
+    }
+
+    @Test
+    fun webSearch_capsOversizedResponsesAt512KB() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val endpoints = SearchEndpoints(
+                duckDuckGoLiteUrl = server.url("/ddg/lite/").toString(),
+                wikipediaEnApiUrl = server.url("/wiki/en/api.php").toString()
+            )
+            var config = SearchConfig(
+                provider = SearchProviderType.FREE_FALLBACK,
+                searxngUrl = server.url("/searxng").toString()
+            )
+            val tool = WebSearchTool(
+                clientProvider = { OkHttpClient() },
+                searchConfigProvider = { config },
+                endpoints = endpoints
+            )
+
+            // 1. Oversized DDG Lite HTML (> 512 KB): keeps early hit, discards hits past 512 KB
+            val padding = "x".repeat(520 * 1024)
+            val hugeDdgHtml = """
+                <html><body><table>
+                <tr><td><a rel="nofollow" href="https://early.example/1" class='result-link'>Early Hit</a></td></tr>
+                <tr><td class='result-snippet'>Early snippet</td></tr>
+                <tr><td>$padding</td></tr>
+                <tr><td><a rel="nofollow" href="https://late.example/2" class='result-link'>LATE_RESULT_BEYOND_512KB</a></td></tr>
+                <tr><td class='result-snippet'>Late snippet</td></tr>
+                </table></body></html>
+            """.trimIndent()
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .addHeader("Content-Type", "text/html; charset=utf-8")
+                    .setBody(hugeDdgHtml)
+            )
+
+            val ddgResult = tool.execute(buildJsonObject {
+                put("query", "oversized ddg")
+                put("max_results", 4)
+            })
+            assertFalse("Expected DDG capped read to succeed: ${ddgResult.output}", ddgResult.isError)
+            assertTrue(ddgResult.output.contains("Early Hit"))
+            assertFalse("Results past 512 KB must not be read", ddgResult.output.contains("LATE_RESULT_BEYOND_512KB"))
+
+            // 2. Oversized SearXNG JSON (> 512 KB): bounded read truncates safely without OOM
+            config = config.copy(provider = SearchProviderType.SEARXNG)
+            val oversizedJson = """{"results":[{"title":"Huge","url":"https://huge.example","content":"$padding"}]}"""
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .addHeader("Content-Type", "application/json; charset=utf-8")
+                    .setBody(oversizedJson)
+            )
+
+            val searxResult = tool.execute(buildJsonObject { put("query", "oversized json") })
+            assertTrue("Truncated oversized JSON should fail gracefully", searxResult.isError)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun readBoundedBytes_stopsAtMaxBytesWithoutProbingBeyondCap() {
+        val cap = FetchWebpageTool.MAX_BODY_BYTES.toLong()
+        var totalBytesServed = 0L
+        var probedPastCap = false
+
+        val countingSource = object : Source {
+            override fun read(sink: Buffer, byteCount: Long): Long {
+                if (totalBytesServed >= cap) {
+                    probedPastCap = true
+                    throw AssertionError("readBoundedBytes probed past $cap bytes")
+                }
+                val chunk = minOf(byteCount, cap - totalBytesServed)
+                sink.write(ByteArray(chunk.toInt()) { 'a'.code.toByte() })
+                totalBytesServed += chunk
+                return chunk
+            }
+
+            override fun timeout(): Timeout = Timeout.NONE
+            override fun close() = Unit
+        }
+
+        val body = object : ResponseBody() {
+            override fun contentType(): MediaType? = null
+            override fun contentLength(): Long = -1L
+            override fun source(): BufferedSource = countingSource.buffer()
+        }
+
+        val bytes = body.readBoundedBytes(cap)
+        assertEquals(FetchWebpageTool.MAX_BODY_BYTES, bytes.size)
+        assertFalse("Must not read beyond $cap bytes", probedPastCap)
     }
 }

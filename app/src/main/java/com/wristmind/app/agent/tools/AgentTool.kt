@@ -16,6 +16,8 @@ import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.ResponseBody
+import okio.Buffer
 
 data class ToolExecutionResult(
     val output: String,
@@ -145,4 +147,23 @@ internal suspend inline fun <T> OkHttpClient.executeCancellable(
     } finally {
         handle?.dispose()
     }
+}
+
+private const val BOUNDED_READ_CHUNK_BYTES = 8_192L
+
+/**
+ * Reads at most [maxBytes] from this [ResponseBody] without probing beyond [maxBytes].
+ */
+internal fun ResponseBody.readBoundedBytes(maxBytes: Long): ByteArray {
+    if (maxBytes <= 0L) return ByteArray(0)
+    val source = source()
+    val buffer = Buffer()
+    var totalRead = 0L
+    while (totalRead < maxBytes) {
+        val toRead = minOf(BOUNDED_READ_CHUNK_BYTES, maxBytes - totalRead)
+        val read = source.read(buffer, toRead)
+        if (read == -1L) break
+        totalRead += read
+    }
+    return buffer.readByteArray()
 }

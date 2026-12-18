@@ -17,8 +17,6 @@ import okhttp3.Dns
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.ResponseBody
-import okio.Buffer
 import java.net.InetAddress
 import java.nio.charset.Charset
 import java.util.concurrent.TimeUnit
@@ -119,7 +117,7 @@ class FetchWebpageTool(
                                 "Unsupported non-text content type: ${contentType.type}/${contentType.subtype}"
                             )
                         }
-                        val (rawBytes, _) = readBoundedBytes(body, MAX_BODY_BYTES.toLong())
+                        val rawBytes = body.readBoundedBytes(MAX_BODY_BYTES.toLong())
                         val charset = resolveCharset(contentType?.charset(), rawBytes)
                         val rawText = String(rawBytes, charset)
                         val isHtml = isHtmlContent(contentType?.subtype, rawText)
@@ -191,20 +189,6 @@ class FetchWebpageTool(
             .build()
     }
 
-    private fun readBoundedBytes(body: ResponseBody, maxBytes: Long): Pair<ByteArray, Boolean> {
-        val source = body.source()
-        val buffer = Buffer()
-        var totalRead = 0L
-        while (totalRead < maxBytes) {
-            val toRead = minOf(READ_CHUNK_BYTES, maxBytes - totalRead)
-            val read = source.read(buffer, toRead)
-            if (read == -1L) break
-            totalRead += read
-        }
-        val truncated = totalRead >= maxBytes && !source.exhausted()
-        return buffer.readByteArray() to truncated
-    }
-
     private fun isSupportedTextType(type: String, subtype: String): Boolean {
         val t = type.lowercase()
         val s = subtype.lowercase()
@@ -253,7 +237,6 @@ class FetchWebpageTool(
         const val MAX_BODY_BYTES = 256 * 1024
         const val MAX_TEXT_CHARS = 3_000
         const val TIMEOUT_SECONDS = 10L
-        private const val READ_CHUNK_BYTES = 8_192L
         private const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 13; WearOS) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 

@@ -431,13 +431,17 @@ class WebSearchTool(
         providerName: String
     ): String {
         return client.executeCancellable(request) { response ->
-            val bodyString = response.body?.string().orEmpty()
+            val body = response.body
+            val charset = body?.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
             if (!response.isSuccessful) {
-                val preview = bodyString.take(200).trim()
+                val errorBytes = body?.readBoundedBytes(ERROR_PREVIEW_MAX_BYTES) ?: ByteArray(0)
+                val preview = String(errorBytes, charset).take(200).trim()
                 val detail = if (preview.isNotEmpty()) ": $preview" else ""
                 throw IllegalStateException("$providerName returned HTTP ${response.code}$detail")
             }
-            bodyString
+            if (body == null) return@executeCancellable ""
+            val rawBytes = body.readBoundedBytes(MAX_RESPONSE_BYTES.toLong())
+            String(rawBytes, charset)
         }
     }
 
@@ -562,6 +566,8 @@ class WebSearchTool(
         const val DEFAULT_MAX_RESULTS = 4
         const val MAX_ALLOWED_RESULTS = 8
         const val TIMEOUT_SECONDS = 12L
+        const val MAX_RESPONSE_BYTES = 512 * 1024
+        private const val ERROR_PREVIEW_MAX_BYTES = 4_096L
 
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private const val BROWSER_USER_AGENT =
