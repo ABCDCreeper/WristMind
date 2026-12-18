@@ -1,0 +1,562 @@
+package com.wristmind.app.agent.tools
+
+import com.wristmind.app.data.config.SearchConfig
+import com.wristmind.app.data.config.SearchProviderType
+import com.wristmind.app.data.config.ToolToggles
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.net.InetAddress
+import java.time.Clock
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneId
+
+class ToolsTest {
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    @Test
+    fun ssrfGuard_blocksLocalhostPrivateAndLinkLocalAddresses() {
+        val blockedUrls = listOf(
+            "http://127.0.0.1:8765/",
+            "http://localhost/",
+            "http://sub.localhost/api",
+            "http://10.0.0.1/",
+            "http://172.16.5.1/",
+            "http://192.168.1.1/",
+            "http://169.254.169.254/",
+            "http://[::1]/",
+            "http://[fc00::1]/",
+            "http://[fd12:3456:789a::1]/",
+            "http://[fe80::1]/",
+            "http://0.0.0.0/",
+            "http://224.0.0.1/",
+            "http://[::ffff:127.0.0.1]/",
+            "http://[2002:7f00:0001::1]/",
+            "http://[2001:0000:4136:e378:8000:63bf:80ff:fffe]/",
+            "http://2130706433/",
+            "http://0x7f000001/",
+            "http://127.1/",
+            "http://100.64.0.1/",
+            "http://[::]/",
+            "http://watch.local/",
+            "http://user:pass@93.184.216.34/",
+            "file:///etc/passwd",
+            "ftp://93.184.216.34/file",
+            ""
+        )
+
+        for (url in blockedUrls) {
+            val result = SsrfGuard.validateUrl(url)
+            assertTrue("Expected SsrfGuard to reject: $url", result.isFailure)
+        }
+
+        // Domain whose DNS resolves to a private RFC1918 IP must also be rejected
+        val dnsPrivateResult = SsrfGuard.validateUrl("https://evil-rebind.example.com/secret") {
+            listOf(InetAddress.getByAddress("evil-rebind.example.com", byteArrayOf(10, 0, 0, 5)))
+        }
+        assertTrue("Expected private DNS resolution to be blocked", dnsPrivateResult.isFailure)
+
+        // Raw IPv4-mapped IPv6 Inet6Address bytes (::ffff:192.168.1.1) must be blocked
+        val mappedIpv6Bytes = byteArrayOf(
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0xFF.toByte(), 0xFF.toByte(),
+            192.toByte(), 168.toByte(), 1, 1
+        )
+        val mappedIpv6Result = SsrfGuard.validateUrl("https://mapped.example.com/") {
+            listOf(InetAddress.getByAddress("mapped.example.com", mappedIpv6Bytes))
+        }
+        assertTrue("Expected IPv4-mapped IPv6 private address to be blocked", mappedIpv6Result.isFailure)
+
+        // Public IPv4 literal is allowed
+        val allowedIpResult = SsrfGuard.validateUrl("https://93.184.216.34/index.html")
+        assertTrue("Expected public IP 93.184.216.34 to be allowed", allowedIpResult.isSuccess)
+        assertEquals("93.184.216.34", allowedIpResult.getOrThrow().host)
+
+        // Domain resolving to public IP is allowed
+        val allowedDomainResult = SsrfGuard.validateUrl("https://example.com/article") {
+            listOf(InetAddress.getByAddress("example.com", byteArrayOf(93, 184.toByte(), 216.toByte(), 34)))
+        }
+        assertTrue("Expected public domain resolution to be allowed", allowedDomainResult.isSuccess)
+    }
+
+    @Test
+    fun fetchWebpage_blocksRedirectToPrivateIp() = runBlocking {
+        val publicEdgeServer = MockWebServer()
+        val internalConfigServer = MockWebServer()
+        publicEdgeServer.start()
+        internalConfigServer.start()
+        try {
+            val initialUrl = publicEdgeServer.url("/start").toString()
+            val internalTargetUrl = internalConfigServer.url("/api/config").toString()
+
+            // Hop 1: redirects to hardcoded localhost:8765/api/config
+            publicEdgeServer.enqueue(
+                MockResponse()
+                    .setResponseCode(302)
+                    .addHeader("Location", "http://127.0.0.1:8765/api/config")
+            )
+            // Hop 2: redirects to live second local server representing watch config server
+            publicEdgeServer.enqueue(
+                MockResponse()
+                    .setResponseCode(302)
+                    .addHeader("Location", internalTargetUrl)
+            )
+            internalConfigServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"secret":"must-never-leak"}""")
+            )
+
+            // Permit only the initial MockWebServer URL; delegate all redirect hops to real SsrfGuard
+            val tool = FetchWebpageTool(
+                clientProvider = { OkHttpClient() },
+                urlValidator = { url ->
+                    if (url == initialUrl) {
+                        Result.success(url.toHttpUrl())
+                    } else {
+                        SsrfGuard.validateUrl(url)
+                    }
+                }
+            )
+
+            val res1 = tool.execute(buildJsonObject { put("url", initialUrl) })
+            assertTrue("Expected redirect to 127.0.0.1:8765 to fail", res1.isError)
+            assertEquals(1, publicEdgeServer.requestCount)
+
+            val res2 = tool.execute(buildJsonObject { put("url", initialUrl) })
+            assertTrue("Expected redirect to live internal server to fail", res2.isError)
+            assertEquals(2, publicEdgeServer.requestCount)
+            assertEquals(0, internalConfigServer.requestCount)
+        } finally {
+            publicEdgeServer.shutdown()
+            internalConfigServer.shutdown()
+        }
+    }
+
+    @Test
+    fun fetchWebpage_stripsHtmlAndCapsAt3000CharsAnd256KB() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val bodyParagraph = "Readable paragraph content with numbers 12345. ".repeat(120) // > 5000 chars
+            val html = """
+                <!DOCTYPE html>
+                <html>
+                <head>
+                    <title>WristMind Test Article</title>
+                    <style>.hidden { display: none; color: red; }</style>
+                    <script>var secret = "alert('xss')"; console.log(secret);</script>
+                </head>
+                <body>
+                    <nav><a href="/home">Home</a> | <a href="/about">About</a></nav>
+                    <main>
+                        <h1>Hello &amp; Welcome&nbsp;Watch!</h1>
+                        <p>Price is &lt; ${'$'}100 &amp; &#39;verified&#39;.</p>
+                        <p>$bodyParagraph</p>
+                    </main>
+                    <footer>Copyright 2026 WristMind Footer</footer>
+                    <script>document.write("evil");</script>
+                </body>
+                </html>
+            """.trimIndent()
+
+            val targetUrl = server.url("/article").toString()
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .addHeader("Content-Type", "text/html; charset=utf-8")
+                    .setBody(html)
+            )
+
+            // Second response exceeds 256 KB
+            val hugeTailMarker = "SHOULD_NOT_BE_READ_BEYOND_256KB"
+            val hugeBodyPadding = "A".repeat(270 * 1024)
+            val hugeHtml = "<html><body><p>Start content</p><p>$hugeBodyPadding</p><p>$hugeTailMarker</p></body></html>"
+            val hugeUrl = server.url("/huge").toString()
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .addHeader("Content-Type", "text/html; charset=utf-8")
+                    .setBody(hugeHtml)
+            )
+
+            val tool = FetchWebpageTool(
+                clientProvider = { OkHttpClient() },
+                urlValidator = { url -> Result.success(url.toHttpUrl()) }
+            )
+
+            val result = tool.execute(buildJsonObject { put("url", targetUrl) })
+            assertFalse("Expected successful HTML fetch, got error: ${result.output}", result.isError)
+            assertTrue("Output length ${result.output.length} must be <= 3000", result.output.length <= 3000)
+            assertTrue("Output should contain decoded text", result.output.contains("Hello & Welcome Watch!"))
+            assertTrue("Output should contain decoded numeric entity", result.output.contains("< \$100 & 'verified'."))
+            assertFalse("Script content must be stripped", result.output.contains("alert('xss')"))
+            assertFalse("Script tag must be stripped", result.output.contains("document.write"))
+            assertFalse("Style content must be stripped", result.output.contains("display: none"))
+            assertFalse("Nav content must be stripped", result.output.contains("About"))
+            assertFalse("Footer content must be stripped", result.output.contains("WristMind Footer"))
+
+            val hugeResult = tool.execute(buildJsonObject { put("url", hugeUrl) })
+            assertFalse("Expected huge HTML fetch to succeed with truncation", hugeResult.isError)
+            assertTrue("Huge output length ${hugeResult.output.length} must be <= 3000", hugeResult.output.length <= 3000)
+            assertTrue("Huge output should retain prefix", hugeResult.output.contains("Start content"))
+            assertFalse("Bytes beyond 256KB must not be processed", hugeResult.output.contains(hugeTailMarker))
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun webSearch_parsesBochaTavilyAndSearxngResponses() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val client = OkHttpClient()
+            val endpoints = SearchEndpoints(
+                bochaUrl = server.url("/bocha/v1/web-search").toString(),
+                tavilyUrl = server.url("/tavily/search").toString(),
+                serperUrl = server.url("/serper/search").toString(),
+                braveUrl = server.url("/brave/search").toString(),
+                duckDuckGoLiteUrl = server.url("/ddg/lite/").toString(),
+                wikipediaEnApiUrl = server.url("/wiki/en/api.php").toString(),
+                wikipediaZhApiUrl = server.url("/wiki/zh/api.php").toString()
+            )
+            var currentConfig = SearchConfig(
+                provider = SearchProviderType.BOCHA,
+                apiKey = "bocha-test-key",
+                searxngUrl = server.url("/searxng").toString()
+            )
+
+            val tool = WebSearchTool(
+                clientProvider = { client },
+                searchConfigProvider = { currentConfig },
+                endpoints = endpoints
+            )
+
+            // 1. Bocha response with 3 results, capped to max_results = 2
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody(
+                        """
+                        {
+                          "code": 200,
+                          "data": {
+                            "webPages": {
+                              "value": [
+                                {"name": "Bocha One", "url": "https://bocha.example/1", "summary": "Summary 1", "snippet": "Snippet 1"},
+                                {"name": "Bocha Two", "url": "https://bocha.example/2", "snippet": "Snippet 2"},
+                                {"name": "Bocha Three", "url": "https://bocha.example/3", "summary": "Summary 3"}
+                              ]
+                            }
+                          }
+                        }
+                        """.trimIndent()
+                    )
+            )
+            val bochaResult = tool.execute(buildJsonObject {
+                put("query", "wristmind watch")
+                put("max_results", 2)
+            })
+            assertFalse("Bocha should succeed: ${bochaResult.output}", bochaResult.isError)
+            val bochaReq = server.takeRequest()
+            assertEquals("Bearer bocha-test-key", bochaReq.getHeader("Authorization"))
+            val bochaJson = json.parseToJsonElement(bochaResult.output).jsonObject
+            val bochaItems = bochaJson["results"]!!.jsonArray
+            assertEquals(2, bochaItems.size)
+            assertEquals("Bocha One", bochaItems[0].jsonObject["title"]!!.jsonPrimitive.content)
+            assertEquals("https://bocha.example/1", bochaItems[0].jsonObject["url"]!!.jsonPrimitive.content)
+            assertEquals("Summary 1", bochaItems[0].jsonObject["snippet"]!!.jsonPrimitive.content)
+            assertEquals("Snippet 2", bochaItems[1].jsonObject["snippet"]!!.jsonPrimitive.content)
+
+            // 2. Dynamic switch to Tavily without recreating WebSearchTool
+            currentConfig = currentConfig.copy(
+                provider = SearchProviderType.TAVILY,
+                apiKey = "tvly-test-key"
+            )
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody(
+                        """
+                        {
+                          "query": "wear os kotlin",
+                          "results": [
+                            {"title": "Tavily One", "url": "https://tavily.example/1", "content": "Content 1"},
+                            {"title": "Tavily Two", "url": "https://tavily.example/2", "content": "Content 2"},
+                            {"title": "Tavily Three", "url": "https://tavily.example/3", "content": "Content 3"}
+                          ]
+                        }
+                        """.trimIndent()
+                    )
+            )
+            val tavilyResult = tool.execute(buildJsonObject {
+                put("query", "wear os kotlin")
+                put("max_results", 2)
+            })
+            assertFalse("Tavily should succeed: ${tavilyResult.output}", tavilyResult.isError)
+            val tavilyReq = server.takeRequest()
+            assertTrue(tavilyReq.body.readUtf8().contains("tvly-test-key"))
+            val tavilyItems = json.parseToJsonElement(tavilyResult.output).jsonObject["results"]!!.jsonArray
+            assertEquals(2, tavilyItems.size)
+            assertEquals("Tavily One", tavilyItems[0].jsonObject["title"]!!.jsonPrimitive.content)
+            assertEquals("Content 1", tavilyItems[0].jsonObject["snippet"]!!.jsonPrimitive.content)
+
+            // 3. Dynamic switch to SearXNG
+            currentConfig = currentConfig.copy(
+                provider = SearchProviderType.SEARXNG,
+                apiKey = ""
+            )
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody(
+                        """
+                        {
+                          "query": "searx test",
+                          "results": [
+                            {"title": "Searx 1", "url": "https://searx.example/1", "content": "Searx snippet 1"},
+                            {"title": "Searx 2", "url": "https://searx.example/2", "content": "Searx snippet 2"}
+                          ]
+                        }
+                        """.trimIndent()
+                    )
+            )
+            val searxResult = tool.execute(buildJsonObject {
+                put("query", "searx test")
+                put("max_results", 1)
+            })
+            assertFalse("SearXNG should succeed: ${searxResult.output}", searxResult.isError)
+            val searxReq = server.takeRequest()
+            assertEquals("/searxng/search", searxReq.requestUrl?.encodedPath)
+            assertEquals("json", searxReq.requestUrl?.queryParameter("format"))
+            assertEquals("searx test", searxReq.requestUrl?.queryParameter("q"))
+            val searxItems = json.parseToJsonElement(searxResult.output).jsonObject["results"]!!.jsonArray
+            assertEquals(1, searxItems.size)
+            assertEquals("Searx 1", searxItems[0].jsonObject["title"]!!.jsonPrimitive.content)
+            assertEquals("Searx snippet 1", searxItems[0].jsonObject["snippet"]!!.jsonPrimitive.content)
+
+            // 4. Serper
+            currentConfig = currentConfig.copy(provider = SearchProviderType.SERPER, apiKey = "serper-key")
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"organic":[{"title":"Serper 1","link":"https://serper.example/1","snippet":"Price x < 100 and y > 50"}]}""")
+            )
+            val serperResult = tool.execute(buildJsonObject { put("query", "serper") })
+            assertFalse(serperResult.isError)
+            val serperReq = server.takeRequest()
+            assertEquals("serper-key", serperReq.getHeader("X-API-KEY"))
+            val serperItems = json.parseToJsonElement(serperResult.output).jsonObject["results"]!!.jsonArray
+            assertEquals("Serper 1", serperItems[0].jsonObject["title"]!!.jsonPrimitive.content)
+            assertEquals("https://serper.example/1", serperItems[0].jsonObject["url"]!!.jsonPrimitive.content)
+            assertEquals("Price x < 100 and y > 50", serperItems[0].jsonObject["snippet"]!!.jsonPrimitive.content)
+
+            // 5. Brave
+            currentConfig = currentConfig.copy(provider = SearchProviderType.BRAVE, apiKey = "brave-key")
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"web":{"results":[{"title":"Brave 1","url":"https://brave.example/1","description":"Brave desc"}]}}""")
+            )
+            val braveResult = tool.execute(buildJsonObject { put("query", "brave") })
+            assertFalse(braveResult.isError)
+            val braveReq = server.takeRequest()
+            assertEquals("brave-key", braveReq.getHeader("X-Subscription-Token"))
+            val braveItems = json.parseToJsonElement(braveResult.output).jsonObject["results"]!!.jsonArray
+            assertEquals("Brave desc", braveItems[0].jsonObject["snippet"]!!.jsonPrimitive.content)
+
+            // 6. FREE_FALLBACK: DDG Lite HTML then Wikipedia fallback when DDG fails
+            currentConfig = currentConfig.copy(provider = SearchProviderType.FREE_FALLBACK, apiKey = "")
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody(
+                        """
+                        <html><body><table>
+                        <tr><td><a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fddg.example%2Fpage" class='result-link'>DDG <b>Title</b></a></td></tr>
+                        <tr><td class='result-snippet'>DDG snippet &amp; details</td></tr>
+                        </table></body></html>
+                        """.trimIndent()
+                    )
+            )
+            val ddgResult = tool.execute(buildJsonObject { put("query", "ddg test") })
+            assertFalse("DDG fallback should succeed: ${ddgResult.output}", ddgResult.isError)
+            server.takeRequest()
+            val ddgItems = json.parseToJsonElement(ddgResult.output).jsonObject["results"]!!.jsonArray
+            assertEquals(1, ddgItems.size)
+            assertEquals("DDG Title", ddgItems[0].jsonObject["title"]!!.jsonPrimitive.content)
+            assertEquals("https://ddg.example/page", ddgItems[0].jsonObject["url"]!!.jsonPrimitive.content)
+            assertEquals("DDG snippet & details", ddgItems[0].jsonObject["snippet"]!!.jsonPrimitive.content)
+
+            // DDG fails (HTTP 403) -> falls back to Wikipedia OpenSearch
+            server.enqueue(MockResponse().setResponseCode(403))
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""["kotlin",["Kotlin (programming language)"],["Cross-platform programming language"],["https://en.wikipedia.org/wiki/Kotlin_(programming_language)"]]""")
+            )
+            val wikiResult = tool.execute(buildJsonObject { put("query", "kotlin") })
+            assertFalse("Wikipedia fallback should succeed: ${wikiResult.output}", wikiResult.isError)
+            server.takeRequest() // DDG
+            server.takeRequest() // Wikipedia
+            val wikiItems = json.parseToJsonElement(wikiResult.output).jsonObject["results"]!!.jsonArray
+            assertEquals(1, wikiItems.size)
+            assertEquals("Kotlin (programming language)", wikiItems[0].jsonObject["title"]!!.jsonPrimitive.content)
+            assertEquals("https://en.wikipedia.org/wiki/Kotlin_(programming_language)", wikiItems[0].jsonObject["url"]!!.jsonPrimitive.content)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun timeTool_returnsIso8601WithWeekdayAndZone() = runBlocking {
+        val fixedClock = Clock.fixed(
+            Instant.parse("2026-12-18T14:30:00Z"),
+            ZoneId.of("Asia/Shanghai")
+        )
+        val tool = TimeTool(fixedClock)
+        val result = tool.execute(JsonObject(emptyMap()))
+        assertFalse(result.isError)
+
+        val payload = json.parseToJsonElement(result.output).jsonObject
+        val iso = payload["iso8601"]!!.jsonPrimitive.content
+        val weekday = payload["weekday"]!!.jsonPrimitive.content
+        val timezone = payload["timezone"]!!.jsonPrimitive.content
+
+        val parsed = OffsetDateTime.parse(iso)
+        assertEquals("2026-12-18T22:30+08:00", parsed.toString())
+        assertEquals("Friday", weekday)
+        assertEquals("Asia/Shanghai", timezone)
+    }
+
+    @Test
+    fun toolRegistry_respectsToolToggles() = runBlocking {
+        val client = OkHttpClient()
+        val registry = ToolRegistry.createDefault(
+            clientProvider = { client },
+            searchConfigProvider = { SearchConfig() }
+        )
+
+        val allEnabled = registry.openAiToolsJson(ToolToggles())
+        assertEquals(4, allEnabled.size)
+
+        val withoutWebSearch = registry.openAiToolsJson(ToolToggles(webSearch = false))
+        val enabledNames = withoutWebSearch.map {
+            it.jsonObject["function"]!!.jsonObject["name"]!!.jsonPrimitive.content
+        }
+        assertEquals(listOf("calculate", "fetch_webpage", "get_current_time"), enabledNames)
+        assertFalse(enabledNames.contains("web_search"))
+
+        val allDisabled = registry.openAiToolsJson(
+            ToolToggles(
+                webSearch = false,
+                calculate = false,
+                fetchWebpage = false,
+                getCurrentTime = false
+            )
+        )
+        assertEquals(0, allDisabled.size)
+
+        // Dispatch calculation and time through ToolRegistry
+        val calcRes = registry.execute("calculate", """{"expression":"0.1 + 0.2"}""")
+        assertFalse(calcRes.isError)
+        assertEquals("0.3", calcRes.output)
+
+        val badJsonRes = registry.execute("calculate", """{not json""")
+        assertTrue(badJsonRes.isError)
+
+        val unknownRes = registry.execute("nonexistent_tool", "{}")
+        assertTrue(unknownRes.isError)
+
+        val timeRes = registry.execute("get_current_time", "")
+        assertFalse(timeRes.isError)
+        assertTrue(timeRes.output.contains("iso8601"))
+
+        val calcErrorRes = registry.execute("calculate", """{"expression":"1 / 0"}""")
+        assertTrue(calcErrorRes.isError)
+    }
+
+    @Test
+    fun fetchWebpage_enforcesRedirectLimitAndRejectsBinaryContent() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val baseUrl = server.url("/hop").toString()
+            repeat(6) { idx ->
+                server.enqueue(
+                    MockResponse()
+                        .setResponseCode(302)
+                        .addHeader("Location", "/hop-${idx + 1}")
+                )
+            }
+
+            val tool = FetchWebpageTool(
+                clientProvider = { OkHttpClient() },
+                urlValidator = { url -> Result.success(url.toHttpUrl()) }
+            )
+            val tooManyRedirects = tool.execute(buildJsonObject { put("url", baseUrl) })
+            assertTrue("Expected redirect limit > 5 to fail", tooManyRedirects.isError)
+            assertEquals(6, server.requestCount)
+
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .addHeader("Content-Type", "application/pdf")
+                    .setBody("%PDF-1.7 binary")
+            )
+            val binaryResult = tool.execute(buildJsonObject { put("url", server.url("/doc.pdf").toString()) })
+            assertTrue("Expected binary PDF response to fail", binaryResult.isError)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun webSearch_validatesConfigAndHandlesDualFallbackFailure() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val endpoints = SearchEndpoints(
+                duckDuckGoLiteUrl = server.url("/ddg/lite/").toString(),
+                wikipediaEnApiUrl = server.url("/wiki/en/api.php").toString()
+            )
+            var config = SearchConfig(provider = SearchProviderType.TAVILY, apiKey = "")
+            val tool = WebSearchTool(
+                clientProvider = { OkHttpClient() },
+                searchConfigProvider = { config },
+                endpoints = endpoints
+            )
+
+            val missingKey = tool.execute(buildJsonObject { put("query", "watch") })
+            assertTrue("Missing Tavily key should fail", missingKey.isError)
+
+            config = SearchConfig(provider = SearchProviderType.SEARXNG, searxngUrl = "")
+            val missingSearxngUrl = tool.execute(buildJsonObject { put("query", "watch") })
+            assertTrue("Missing SearXNG URL should fail", missingSearxngUrl.isError)
+
+            config = SearchConfig(provider = SearchProviderType.FREE_FALLBACK)
+            server.enqueue(MockResponse().setResponseCode(503))
+            server.enqueue(MockResponse().setResponseCode(500))
+            val bothFailed = tool.execute(buildJsonObject { put("query", "watch") })
+            assertTrue("When both DDG and Wikipedia fail, should return error", bothFailed.isError)
+        } finally {
+            server.shutdown()
+        }
+    }
+}
