@@ -41,6 +41,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -82,6 +83,7 @@ data class LanConfigUiState(
     val session: LanServerSession? = null,
     val qrMatrix: QrMatrix? = null,
     val syncCount: Int = 0,
+    val notice: String? = null,
     val error: String? = null
 )
 
@@ -150,11 +152,12 @@ class MainViewModel(
     private val agentEngine: AgentEngine,
     private val localImportDir: File?,
     private val appPackageName: String = "com.wristmind.app",
-    lanServerFactory: (onConfigSynced: () -> Unit) -> LanConfigServer = { onSynced ->
+    lanServerFactory: (onConfigSynced: () -> Unit, onStopped: () -> Unit) -> LanConfigServer = { onSynced, onStopped ->
         LanConfigServer(
             configRepository = configRepository,
             modelTester = OpenAiModelTester::test,
-            onConfigSynced = onSynced
+            onConfigSynced = onSynced,
+            onStopped = onStopped
         )
     }
 ) : ViewModel() {
@@ -221,20 +224,36 @@ class MainViewModel(
     private var lanJob: Job? = null
     private var qrEncodeJob: Job? = null
 
-    private val lanConfigServer: LanConfigServer = lanServerFactory {
-        _lanUiState.value = _lanUiState.value.copy(
-            syncCount = _lanUiState.value.syncCount + 1
-        )
-    }
+    private val lanConfigServer: LanConfigServer = lanServerFactory(
+        {
+            _lanUiState.update { state ->
+                state.copy(syncCount = state.syncCount + 1)
+            }
+        },
+        {
+            if (lanDesiredActive.compareAndSet(true, false)) {
+                qrEncodeJob?.cancel()
+                qrEncodeJob = null
+                _lanUiState.update {
+                    LanConfigUiState(
+                        isRunning = false,
+                        session = null,
+                        qrMatrix = null,
+                        syncCount = 0,
+                        notice = "配置服务因超时已自动停止",
+                        error = null
+                    )
+                }
+            }
+        }
+    )
 
     init {
         viewModelScope.launch {
-            conversations.collect { list ->
-                if (!hasInitializedConversationSelection) {
+            chatDao.observeConversations().collect { list ->
+                if (!hasInitializedConversationSelection && _activeConversationId.value == null && list.isNotEmpty()) {
                     hasInitializedConversationSelection = true
-                    if (_activeConversationId.value == null && list.isNotEmpty()) {
-                        _activeConversationId.value = list.first().id
-                    }
+                    _activeConversationId.value = list.first().id
                 }
             }
         }
@@ -435,7 +454,17 @@ class MainViewModel(
 
         val hasContent = snapshot.content.isNotBlank()
         val hasReasoning = snapshot.reasoning.isNotBlank()
-        val hasTools = snapshot.toolCalls.isNotEmpty()
+        val normalizedTools = snapshot.toolCalls.map { trace ->
+            if (trace.status == ToolCallStatus.RUNNING) {
+                trace.copy(
+                    status = ToolCallStatus.ERROR,
+                    resultPreview = trace.resultPreview ?: "已中断"
+                )
+            } else {
+                trace
+            }
+        }
+        val hasTools = normalizedTools.isNotEmpty()
         if (!hasContent && !hasReasoning && !hasTools) return
 
         val baseTime = System.currentTimeMillis()
@@ -443,7 +472,7 @@ class MainViewModel(
             // Persist tool call trace in a `role = "tool"` metadata record so
             // ContextWindowBuilder strips prior-turn tool payloads while keeping
             // the final `assistant` message intact in multi-turn history.
-            val toolJson = ToolTraceCodec.encode(snapshot.toolCalls)
+            val toolJson = ToolTraceCodec.encode(normalizedTools)
             if (toolJson != null) {
                 chatDao.insertMessage(
                     MessageEntity(
@@ -612,6 +641,7 @@ class MainViewModel(
     fun startLanServer(displayIp: String) {
         lanDesiredActive.set(true)
         lanJob?.cancel()
+        _lanUiState.update { LanConfigUiState(isRunning = false) }
         lanJob = viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 lanConfigServer.start(
@@ -624,26 +654,37 @@ class MainViewModel(
                     lanConfigServer.stop()
                     return@launch
                 }
-                _lanUiState.value = LanConfigUiState(
-                    isRunning = true,
-                    session = session,
-                    qrMatrix = null,
-                    syncCount = 0,
-                    error = null
-                )
+                _lanUiState.update { state ->
+                    state.copy(
+                        isRunning = true,
+                        session = session,
+                        qrMatrix = null,
+                        notice = null,
+                        error = null
+                    )
+                }
                 qrEncodeJob?.cancel()
                 qrEncodeJob = viewModelScope.launch(Dispatchers.Default) {
                     val matrix = runCatching { QrCodeMatrix.encode(session.urlWithToken) }.getOrNull()
-                    if (lanDesiredActive.get() && _lanUiState.value.session == session) {
-                        _lanUiState.value = _lanUiState.value.copy(qrMatrix = matrix)
+                    _lanUiState.update { state ->
+                        if (lanDesiredActive.get() && state.isRunning && state.session == session) {
+                            state.copy(qrMatrix = matrix)
+                        } else {
+                            state
+                        }
                     }
                 }
             }.onFailure { err ->
-                if (!lanDesiredActive.get()) return@launch
-                _lanUiState.value = LanConfigUiState(
-                    isRunning = false,
-                    error = err.message?.takeIf { it.isNotBlank() } ?: "启动局域网服务失败"
-                )
+                _lanUiState.update { state ->
+                    if (!lanDesiredActive.get()) {
+                        state
+                    } else {
+                        LanConfigUiState(
+                            isRunning = false,
+                            error = err.message?.takeIf { it.isNotBlank() } ?: "启动局域网服务失败"
+                        )
+                    }
+                }
             }
         }
     }
@@ -654,8 +695,8 @@ class MainViewModel(
         lanJob = null
         qrEncodeJob?.cancel()
         qrEncodeJob = null
+        _lanUiState.update { LanConfigUiState(isRunning = false) }
         lanConfigServer.stop()
-        _lanUiState.value = LanConfigUiState(isRunning = false)
     }
 
     override fun onCleared() {
@@ -684,7 +725,9 @@ class MainViewModel(
                         agentEngine = application.agentEngine,
                         localImportDir = application.getExternalFilesDir(null),
                         appPackageName = application.packageName,
-                        lanServerFactory = { onSynced -> application.createLanConfigServer(onSynced) }
+                        lanServerFactory = { onSynced, onStopped ->
+                            application.createLanConfigServer(onSynced, onStopped)
+                        }
                     ) as T
                 }
             }

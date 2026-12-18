@@ -512,13 +512,21 @@ class LanConfigServerTest {
     @Test
     fun idleTimeoutClosesServerAutomatically() {
         val repo = createRepo()
-        val (server, _) = startServer(repo, idleTimeoutMs = 150L)
+        val stoppedCount = java.util.concurrent.atomic.AtomicInteger(0)
+        val server = LanConfigServer(
+            configRepository = repo,
+            idleTimeoutMs = 150L,
+            onStopped = { stoppedCount.incrementAndGet() }
+        )
+        activeServer = server
+        server.start(bindAddress = "127.0.0.1", preferredPort = 0, displayIp = "127.0.0.1")
         assertTrue(server.isRunning())
         val deadline = System.currentTimeMillis() + 3_000L
-        while (server.isRunning() && System.currentTimeMillis() < deadline) {
+        while ((server.isRunning() || stoppedCount.get() == 0) && System.currentTimeMillis() < deadline) {
             Thread.sleep(30L)
         }
         assertFalse("Server should auto-shutdown after idle timeout", server.isRunning())
+        assertEquals(1, stoppedCount.get())
     }
 
     @Test

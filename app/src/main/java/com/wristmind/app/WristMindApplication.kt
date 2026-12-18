@@ -51,10 +51,14 @@ class WristMindApplication : Application() {
         )
     }
 
-    fun createLanConfigServer(onConfigSynced: () -> Unit): LanConfigServer = LanConfigServer(
+    fun createLanConfigServer(
+        onConfigSynced: () -> Unit,
+        onStopped: () -> Unit = {}
+    ): LanConfigServer = LanConfigServer(
         configRepository = configRepository,
         modelTester = OpenAiModelTester::test,
-        onConfigSynced = onConfigSynced
+        onConfigSynced = onConfigSynced,
+        onStopped = onStopped
     )
 
     companion object {

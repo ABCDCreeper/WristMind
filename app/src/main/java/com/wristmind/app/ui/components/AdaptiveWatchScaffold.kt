@@ -25,7 +25,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,6 +57,7 @@ import androidx.wear.compose.material3.TimeText
 import androidx.wear.compose.material3.timeTextCurvedText
 import com.wristmind.app.ui.theme.WristMindColors
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
@@ -75,16 +78,23 @@ fun Modifier.watchRotaryScroll(
     val focusRequester = remember { FocusRequester() }
     if (requestFocusOnResume) {
         val lifecycleOwner = LocalLifecycleOwner.current
+        val coroutineScope = rememberCoroutineScope()
+        LaunchedEffect(lifecycleOwner, focusRequester) {
+            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                withFrameNanos { }
+                runCatching { focusRequester.requestFocus() }
+            }
+        }
         DisposableEffect(lifecycleOwner, focusRequester) {
             val observer = LifecycleEventObserver { _, event ->
                 if (event == Lifecycle.Event.ON_RESUME) {
-                    runCatching { focusRequester.requestFocus() }
+                    coroutineScope.launch {
+                        withFrameNanos { }
+                        runCatching { focusRequester.requestFocus() }
+                    }
                 }
             }
             lifecycleOwner.lifecycle.addObserver(observer)
-            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                runCatching { focusRequester.requestFocus() }
-            }
             onDispose {
                 lifecycleOwner.lifecycle.removeObserver(observer)
             }

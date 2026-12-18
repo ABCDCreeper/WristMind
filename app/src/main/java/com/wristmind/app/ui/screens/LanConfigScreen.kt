@@ -211,6 +211,43 @@ fun LanConfigScreen(
                     }
                 }
             }
+        } else if (lanState.notice != null && lanState.session == null) {
+            item(key = "lan_notice") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(WristMindColors.SurfaceLow)
+                        .border(1.dp, WristMindColors.OutlineSubtle, RoundedCornerShape(12.dp))
+                        .padding(10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = lanState.notice!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = WristMindColors.Warning,
+                        textAlign = TextAlign.Center
+                    )
+                    Button(
+                        onClick = { viewModel.startLanServer(wifiIp) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(34.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = WristMindColors.Accent,
+                            contentColor = WristMindColors.OnAccent
+                        )
+                    ) {
+                        Text(
+                            text = stringResource(R.string.action_retry),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
         } else {
             val session = lanState.session
             if (session == null) {

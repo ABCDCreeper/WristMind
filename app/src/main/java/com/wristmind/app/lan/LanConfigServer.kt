@@ -249,7 +249,8 @@ class LanConfigServer(
     private val configRepository: ConfigRepository,
     private val modelTester: suspend (ProviderConfig, ModelConfig, ProxyConfig) -> TestModelResult = OpenAiModelTester::test,
     private val idleTimeoutMs: Long = 10 * 60_000L,
-    private val onConfigSynced: () -> Unit = {}
+    private val onConfigSynced: () -> Unit = {},
+    private val onStopped: () -> Unit = {}
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -341,13 +342,16 @@ class LanConfigServer(
     }
 
     fun stop() {
-        synchronized(stateLock) {
+        val stopped = synchronized(stateLock) {
             stopLocked()
+        }
+        if (stopped) {
+            onStopped()
         }
     }
 
-    private fun stopLocked() {
-        val current = activeState ?: return
+    private fun stopLocked(): Boolean {
+        val current = activeState ?: return false
         activeState = null
         runCatching { current.serverSocket.close() }
         val socketsSnapshot = synchronized(current.clientSockets) {
@@ -358,6 +362,7 @@ class LanConfigServer(
         }
         current.scope.cancel()
         current.executor.shutdownNow()
+        return true
     }
 
     private fun bindServerSocket(bindAddress: String, preferredPort: Int): ServerSocket {
@@ -383,10 +388,15 @@ class LanConfigServer(
             val elapsed = System.currentTimeMillis() - state.lastActivityMs.get()
             val remaining = idleTimeoutMs - elapsed
             if (remaining <= 0L) {
-                synchronized(stateLock) {
+                val timedOut = synchronized(stateLock) {
                     if (activeState === state) {
                         stopLocked()
+                    } else {
+                        false
                     }
+                }
+                if (timedOut) {
+                    onStopped()
                 }
                 break
             }

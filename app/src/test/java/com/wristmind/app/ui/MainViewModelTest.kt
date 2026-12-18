@@ -1,6 +1,7 @@
 package com.wristmind.app.ui
 
 import com.wristmind.app.agent.AgentEngine
+import com.wristmind.app.agent.ToolCallStatus
 import com.wristmind.app.agent.tools.CalculateTool
 import com.wristmind.app.agent.tools.ToolRegistry
 import com.wristmind.app.data.chat.ContextWindowBuilder
@@ -129,11 +130,12 @@ class MainViewModelTest {
             chatDao = fakeDao,
             agentEngine = engine,
             localImportDir = localImportDir,
-            lanServerFactory = { onSynced ->
+            lanServerFactory = { onSynced, onStopped ->
                 LanConfigServer(
                     configRepository = configRepo,
                     modelTester = OpenAiModelTester::test,
-                    onConfigSynced = onSynced
+                    onConfigSynced = onSynced,
+                    onStopped = onStopped
                 )
             }
         )
@@ -318,7 +320,41 @@ class MainViewModelTest {
         }
         assertTrue(partialAssistant.isPartial)
         assertTrue(partialAssistant.content.contains("先算一下"))
+
+        val persistedToolMsg = customVm.persistedMessages.value.first {
+            it.role == ContextWindowBuilder.ROLE_TOOL
+        }
+        val decodedTraces = ToolTraceCodec.decode(persistedToolMsg.toolCallsJson)
+        assertEquals(1, decodedTraces.size)
+        assertEquals(ToolCallStatus.ERROR, decodedTraces.single().status)
+        assertEquals("已中断", decodedTraces.single().resultPreview)
         assertFalse(customVm.keepScreenOn.value)
+    }
+
+    @Test
+    fun coldStart_autoSelectsLatestConversationAfterInitialEmptyEmission() = runBlocking {
+        val vm = createViewModel()
+        assertNull(vm.activeConversationId.value)
+
+        // Simulate Room returning persisted rows in a single query emission after an initial empty StateFlow emission.
+        delay(30L)
+        fakeDao.seedConversations(
+            ConversationEntity(
+                id = "conv-older",
+                title = "较早对话",
+                createdAt = 100L,
+                updatedAt = 100L
+            ),
+            ConversationEntity(
+                id = "conv-latest",
+                title = "最新对话",
+                createdAt = 200L,
+                updatedAt = 500L
+            )
+        )
+
+        waitUntil { vm.activeConversationId.value == "conv-latest" }
+        assertEquals("conv-latest", vm.activeConversationId.value)
     }
 
     @Test
@@ -393,9 +429,51 @@ class MainViewModelTest {
         assertFalse(vm.keepScreenOn.value)
     }
 
+    @Test
+    fun lanServerIdleTimeout_updatesLanUiStateAndClearsKeepScreenOn() = runBlocking {
+        val registry = ToolRegistry(listOf(CalculateTool()))
+        val engine = AgentEngine(
+            clientProvider = OkHttpFactory::clientFor,
+            toolRegistry = registry,
+            coalesceIntervalMs = 15L
+        )
+        val vm = MainViewModel(
+            configRepository = configRepo,
+            chatDao = fakeDao,
+            agentEngine = engine,
+            localImportDir = localImportDir,
+            lanServerFactory = { onSynced, onStopped ->
+                LanConfigServer(
+                    configRepository = configRepo,
+                    modelTester = OpenAiModelTester::test,
+                    idleTimeoutMs = 120L,
+                    onConfigSynced = onSynced,
+                    onStopped = onStopped
+                )
+            }
+        )
+
+        vm.startLanServer("127.0.0.1")
+        waitUntil { vm.lanUiState.value.isRunning && vm.keepScreenOn.value }
+
+        waitUntil(timeoutMs = 3_000L) {
+            !vm.lanUiState.value.isRunning && !vm.keepScreenOn.value
+        }
+
+        assertFalse(vm.lanUiState.value.isRunning)
+        assertNull(vm.lanUiState.value.session)
+        assertNull(vm.lanUiState.value.qrMatrix)
+        assertEquals("配置服务因超时已自动停止", vm.lanUiState.value.notice)
+        assertFalse(vm.keepScreenOn.value)
+    }
+
     private class InMemoryChatDao : ChatDao {
         private val conversationsState = MutableStateFlow<List<ConversationEntity>>(emptyList())
         private val messagesState = MutableStateFlow<List<MessageEntity>>(emptyList())
+
+        fun seedConversations(vararg items: ConversationEntity) {
+            conversationsState.value = items.toList()
+        }
 
         override fun observeConversations(): Flow<List<ConversationEntity>> =
             conversationsState.map { list -> list.sortedByDescending { it.updatedAt } }
