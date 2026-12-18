@@ -595,6 +595,27 @@ textarea {
     }
   }
 
+  function handleUnauthorized() {
+    authToken = "";
+    sessionStorage.removeItem("wm_token");
+    switchAuthMode(false);
+  }
+
+  function readErrorMessage(resp) {
+    return resp.text().then(function (raw) {
+      if (raw) {
+        try {
+          var body = JSON.parse(raw);
+          if (body && (body.message || body.error)) {
+            return body.message || body.error;
+          }
+        } catch (_) {}
+        return raw;
+      }
+      return "HTTP " + resp.status;
+    });
+  }
+
   function updateActiveSummary() {
     var el = byId("active-summary");
     if (!configState) {
@@ -928,7 +949,7 @@ textarea {
       })
     }).then(function (resp) {
       if (resp.status === 401) {
-        switchAuthMode(false);
+        handleUnauthorized();
         throw new Error("登录状态已过期，请重新输入 PIN");
       }
       return resp.json();
@@ -1139,9 +1160,7 @@ textarea {
   function loadConfig() {
     return apiFetch("/api/config").then(function (resp) {
       if (resp.status === 401) {
-        authToken = "";
-        sessionStorage.removeItem("wm_token");
-        switchAuthMode(false);
+        handleUnauthorized();
         return null;
       }
       if (!resp.ok) {
@@ -1174,11 +1193,11 @@ textarea {
       body: JSON.stringify(payload)
     }).then(function (resp) {
       if (resp.status === 401) {
-        switchAuthMode(false);
+        handleUnauthorized();
         throw new Error("登录状态已失效，请重新输入 PIN");
       }
       if (!resp.ok) {
-        return resp.text().then(function (t) { throw new Error(t || ("HTTP " + resp.status)); });
+        return readErrorMessage(resp).then(function (msg) { throw new Error(msg); });
       }
       return resp.json();
     }).then(function (savedMasked) {
@@ -1310,10 +1329,12 @@ textarea {
     apiFetch("/api/export?includeSecrets=" + (includeSecrets ? "true" : "false"))
       .then(function (resp) {
         if (resp.status === 401) {
-          switchAuthMode(false);
+          handleUnauthorized();
           throw new Error("请先解锁配置");
         }
-        if (!resp.ok) throw new Error("HTTP " + resp.status);
+        if (!resp.ok) {
+          return readErrorMessage(resp).then(function (msg) { throw new Error(msg); });
+        }
         return resp.text();
       })
       .then(function (rawJson) {
@@ -1358,11 +1379,11 @@ textarea {
       body: raw
     }).then(function (resp) {
       if (resp.status === 401) {
-        switchAuthMode(false);
+        handleUnauthorized();
         throw new Error("请先解锁配置");
       }
       if (!resp.ok) {
-        return resp.json().then(function (b) { throw new Error(b.message || b.error || ("HTTP " + resp.status)); });
+        return readErrorMessage(resp).then(function (msg) { throw new Error(msg); });
       }
       return resp.json();
     }).then(function (importedMasked) {

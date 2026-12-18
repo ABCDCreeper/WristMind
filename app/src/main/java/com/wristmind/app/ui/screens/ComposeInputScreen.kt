@@ -8,10 +8,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -34,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -70,6 +74,8 @@ fun ComposeInputScreen(
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     val scrollState = rememberScrollState()
+    val density = LocalDensity.current
+    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
 
     fun submitCurrentText() {
         val trimmed = text.trim()
@@ -91,6 +97,7 @@ fun ComposeInputScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(WristMindColors.Background)
+            .imePadding()
     ) {
         if (!isRound) {
             Box(
@@ -113,9 +120,7 @@ fun ComposeInputScreen(
                     .verticalScroll(scrollState)
                     .watchRotaryScroll(scrollState, requestFocusOnResume = false)
                     .padding(
-                        start = horizontalPadding,
-                        end = horizontalPadding,
-                        top = if (isRound) 16.dp else 4.dp,
+                        top = if (isRound) 28.dp else 4.dp,
                         bottom = 6.dp
                     ),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -124,7 +129,7 @@ fun ComposeInputScreen(
                     LazyRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        contentPadding = PaddingValues(horizontal = 2.dp)
+                        contentPadding = PaddingValues(horizontal = if (isRound) 24.dp else horizontalPadding + 2.dp)
                     ) {
                         items(
                             items = config.quickPrompts,
@@ -174,6 +179,7 @@ fun ComposeInputScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .padding(horizontal = horizontalPadding)
                         .heightIn(min = 68.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(WristMindColors.SurfaceLow)
@@ -249,10 +255,10 @@ fun ComposeInputScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(
-                    start = if (isRound) 22.dp else horizontalPadding,
-                    end = if (isRound) 22.dp else horizontalPadding,
+                    start = if (isRound) (if (isImeVisible) 22.dp else 36.dp) else horizontalPadding,
+                    end = if (isRound) (if (isImeVisible) 22.dp else 36.dp) else horizontalPadding,
                     top = 4.dp,
-                    bottom = if (isRound) 10.dp else 6.dp
+                    bottom = if (isRound) (if (isImeVisible) 8.dp else 24.dp) else 6.dp
                 ),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically

@@ -54,6 +54,7 @@ import com.wristmind.app.ui.components.ThinkingCard
 import com.wristmind.app.ui.components.ToolCallCard
 import com.wristmind.app.ui.components.UserMessageBubble
 import com.wristmind.app.ui.components.assistantMarkdownBlocks
+import com.wristmind.app.ui.components.isRoundWatch
 import com.wristmind.app.ui.components.rememberClockString
 import com.wristmind.app.ui.markdown.IncrementalMarkdownParser
 import com.wristmind.app.ui.markdown.RenderBlock
@@ -147,7 +148,7 @@ fun ChatScreen(
         (liveTurn?.reasoning?.length ?: 0) + (liveTurn?.toolCalls?.size ?: 0) * 1000
     )
 
-    LaunchedEffect(scrollTrigger, chatBanner, autoScrollEnabled) {
+    LaunchedEffect(activeConversationId, scrollTrigger, chatBanner, autoScrollEnabled) {
         if (!autoScrollEnabled) return@LaunchedEffect
         if (renderedPersisted.isEmpty() && liveTurn == null && chatBanner == null) return@LaunchedEffect
         val totalItems = listState.layoutInfo.totalItemsCount
@@ -215,7 +216,7 @@ fun ChatScreen(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(
-                            end = 10.dp,
+                            end = if (isRoundWatch()) 18.dp else 10.dp,
                             bottom = innerPadding.calculateBottomPadding() + 4.dp
                         )
                         .clip(CircleShape)
@@ -391,8 +392,6 @@ private fun ChatCompactHeader(
     onNewChatClick: () -> Unit,
     onSettingsClick: () -> Unit
 ) {
-    val clockText by rememberClockString()
-
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -439,6 +438,7 @@ private fun ChatCompactHeader(
                 )
             }
             if (showClock) {
+                val clockText by rememberClockString()
                 Text(
                     text = clockText,
                     style = MaterialTheme.typography.labelSmall,

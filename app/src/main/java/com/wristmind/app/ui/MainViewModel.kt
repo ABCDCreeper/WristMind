@@ -259,7 +259,8 @@ class MainViewModel(
         }
     }
 
-    fun isCurrentlyGenerating(): Boolean = _liveTurnState.value?.isGenerating == true
+    fun isCurrentlyGenerating(): Boolean =
+        generationJob?.isActive == true || _liveTurnState.value?.isGenerating == true
 
     fun sendMessage(rawPrompt: String, agentEnabledOverride: Boolean? = null) {
         val prompt = rawPrompt.trim()

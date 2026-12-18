@@ -93,7 +93,7 @@ class MainActivity : ComponentActivity() {
                             ComposeInputScreen(
                                 viewModel = mainViewModel,
                                 onSubmitted = {
-                                    navController.popBackStack()
+                                    navController.popBackStack(Routes.CHAT, inclusive = false)
                                 }
                             )
                         }
@@ -102,11 +102,11 @@ class MainActivity : ComponentActivity() {
                                 viewModel = mainViewModel,
                                 onSelectConversation = { id ->
                                     mainViewModel.selectConversation(id)
-                                    navController.popBackStack()
+                                    navController.popBackStack(Routes.CHAT, inclusive = false)
                                 },
                                 onNewChat = {
                                     mainViewModel.newConversation()
-                                    navController.popBackStack()
+                                    navController.popBackStack(Routes.CHAT, inclusive = false)
                                 }
                             )
                         }
@@ -129,8 +129,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        if (::mainViewModel.isInitialized && mainViewModel.isCurrentlyGenerating()) {
-            mainViewModel.stopGeneration()
+        if (::mainViewModel.isInitialized) {
+            if (mainViewModel.isCurrentlyGenerating()) {
+                mainViewModel.stopGeneration()
+            }
+            mainViewModel.stopLanServer()
         }
     }
 }

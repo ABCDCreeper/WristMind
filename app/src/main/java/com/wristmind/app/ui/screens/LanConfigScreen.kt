@@ -41,6 +41,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
@@ -75,20 +78,31 @@ fun LanConfigScreen(
     val wifiIp = remember(refreshTick) { resolveWifiIpv4Address(context) }
     var isQrZoomed by remember { mutableStateOf(false) }
 
-    DisposableEffect(wifiIp) {
-        if (wifiIp != null) {
-            viewModel.startLanServer(wifiIp)
-        } else {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, wifiIp) {
+        if (wifiIp == null) {
             viewModel.stopLanServer()
+            return@DisposableEffect onDispose {
+                viewModel.stopLanServer()
+            }
         }
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> viewModel.startLanServer(wifiIp)
+                Lifecycle.Event.ON_STOP -> viewModel.stopLanServer()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
             viewModel.stopLanServer()
         }
     }
 
     if (isQrZoomed && lanState.qrMatrix != null) {
         val zoomSize = if (isRound) {
-            (screenMinDp * 0.68f).dp
+            (screenMinDp * 0.60f).dp
         } else {
             (screenMinDp * 0.84f).dp
         }

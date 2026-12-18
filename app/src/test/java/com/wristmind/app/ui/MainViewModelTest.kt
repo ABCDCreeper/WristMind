@@ -467,6 +467,66 @@ class MainViewModelTest {
         assertFalse(vm.keepScreenOn.value)
     }
 
+    @Test
+    fun isCurrentlyGenerating_returnsTrueDuringEarlyIoWindowBeforeLiveTurnState() = runBlocking {
+        configureModel()
+        val enteredIo = CountDownLatch(1)
+        val releaseIo = CountDownLatch(1)
+        val blockingDao = object : ChatDao by fakeDao {
+            override suspend fun getMessagesOnce(conversationId: String): List<MessageEntity> {
+                enteredIo.countDown()
+                releaseIo.await(3, TimeUnit.SECONDS)
+                return fakeDao.getMessagesOnce(conversationId)
+            }
+        }
+        val engine = AgentEngine(
+            clientProvider = OkHttpFactory::clientFor,
+            toolRegistry = ToolRegistry(listOf(CalculateTool())),
+            coalesceIntervalMs = 15L
+        )
+        val vm = MainViewModel(
+            configRepository = configRepo,
+            chatDao = blockingDao,
+            agentEngine = engine,
+            localImportDir = localImportDir
+        )
+
+        assertFalse(vm.isCurrentlyGenerating())
+        vm.sendMessage("早期窗口测试")
+
+        waitUntil { enteredIo.count == 0L }
+        assertNull(vm.liveTurnState.value)
+        assertTrue(vm.isCurrentlyGenerating())
+
+        vm.stopGeneration()
+        assertFalse(vm.isCurrentlyGenerating())
+        releaseIo.countDown()
+        delay(30L)
+        assertFalse(vm.isCurrentlyGenerating())
+    }
+
+    @Test
+    fun stopLanServer_isIdempotentWhenNeverStartedOrStoppedRepeatedly() = runBlocking {
+        val vm = createViewModel()
+        // Calling stop before start must be a safe no-op with no timeout notice.
+        vm.stopLanServer()
+        assertFalse(vm.lanUiState.value.isRunning)
+        assertNull(vm.lanUiState.value.notice)
+        assertFalse(vm.keepScreenOn.value)
+
+        vm.startLanServer("127.0.0.1")
+        waitUntil { vm.lanUiState.value.isRunning && vm.keepScreenOn.value }
+
+        // Simulate ON_STOP followed by Activity.onStop()
+        vm.stopLanServer()
+        vm.stopLanServer()
+        assertFalse(vm.lanUiState.value.isRunning)
+        assertNull(vm.lanUiState.value.session)
+        assertNull(vm.lanUiState.value.qrMatrix)
+        assertNull(vm.lanUiState.value.notice)
+        assertFalse(vm.keepScreenOn.value)
+    }
+
     private class InMemoryChatDao : ChatDao {
         private val conversationsState = MutableStateFlow<List<ConversationEntity>>(emptyList())
         private val messagesState = MutableStateFlow<List<MessageEntity>>(emptyList())
