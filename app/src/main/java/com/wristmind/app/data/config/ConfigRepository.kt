@@ -109,10 +109,32 @@ class ConfigRepository(
             val raw = storageFile.readText(Charsets.UTF_8)
             if (raw.isBlank()) return@runCatching AppConfig.default()
             val stored = json.decodeFromString(AppConfig.serializer(), raw)
-            transformSecrets(stored) { encoded ->
+            val decrypted = transformSecrets(stored) { encoded ->
                 if (encoded.isEmpty()) "" else cipher.decrypt(encoded)
             }
+            upgradeLegacyDefaults(decrypted)
         }.getOrElse { AppConfig.default() }
+    }
+
+    private fun upgradeLegacyDefaults(config: AppConfig): AppConfig {
+        val upgradedPrompt = if (config.globalSystemPrompt.trim() == AppConfig.LEGACY_DEFAULT_SYSTEM_PROMPT) {
+            AppConfig.DEFAULT_SYSTEM_PROMPT
+        } else {
+            config.globalSystemPrompt
+        }
+        val upgradedQuickPrompts = if (config.quickPrompts.map { it.id } == AppConfig.LEGACY_DEFAULT_QUICK_PROMPT_IDS) {
+            AppConfig.default().quickPrompts
+        } else {
+            config.quickPrompts
+        }
+        return if (upgradedPrompt == config.globalSystemPrompt && upgradedQuickPrompts == config.quickPrompts) {
+            config
+        } else {
+            config.copy(
+                globalSystemPrompt = upgradedPrompt,
+                quickPrompts = upgradedQuickPrompts
+            )
+        }
     }
 
     private fun writeAtomically(contents: String) {

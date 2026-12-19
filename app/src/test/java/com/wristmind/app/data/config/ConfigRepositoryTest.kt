@@ -243,9 +243,64 @@ class ConfigRepositoryTest {
         val defaults = AppConfig.default()
         assertEquals(SearchProviderType.FREE_FALLBACK, defaults.searchConfig.provider)
         assertEquals(FontScaleOption.MEDIUM, defaults.fontScale)
-        assertEquals(ToolToggles(webSearch = true, calculate = true, fetchWebpage = true, getCurrentTime = true), defaults.toolToggles)
-        assertEquals(listOf("精简解释", "翻译中文", "列要点", "核对计算"), defaults.quickPrompts.map { it.label })
-        assertTrue(defaults.globalSystemPrompt.isNotBlank())
+        assertEquals(
+            ToolToggles(webSearch = true, calculate = true, countText = true, fetchWebpage = true, getCurrentTime = true),
+            defaults.toolToggles
+        )
+        assertEquals(
+            listOf("语文作文", "英语作文", "精简解释", "翻译中文", "列要点", "核对计算"),
+            defaults.quickPrompts.map { it.label }
+        )
+        assertTrue(defaults.globalSystemPrompt.contains("850"))
+        assertTrue(defaults.globalSystemPrompt.contains("180"))
+        assertTrue(defaults.globalSystemPrompt.contains("count_text"))
+    }
+
+    @Test
+    fun load_upgradesLegacyDefaultPromptAndQuickPromptsWithoutTouchingCustomValues() {
+        val file = newStorageFile("legacy.json")
+        val cipher = TestXorCipher()
+        val legacyConfig = AppConfig.default().copy(
+            providers = listOf(
+                ProviderConfig(
+                    id = "p1",
+                    name = "Qwen",
+                    baseUrl = "https://example.com/v1",
+                    apiKey = "sk-keep-me",
+                    models = listOf(ModelConfig(id = "m1", displayName = "Qwen", modelId = "qwen"))
+                )
+            ),
+            activeProviderId = "p1",
+            activeModelId = "m1",
+            globalSystemPrompt = AppConfig.LEGACY_DEFAULT_SYSTEM_PROMPT,
+            quickPrompts = listOf(
+                QuickPrompt("concise", "精简解释", "old1"),
+                QuickPrompt("translate", "翻译中文", "old2"),
+                QuickPrompt("bullets", "列要点", "old3"),
+                QuickPrompt("verify_calc", "核对计算", "old4")
+            )
+        )
+        ConfigRepository(file, cipher).save(legacyConfig)
+
+        val upgraded = ConfigRepository(file, cipher).load()
+        assertEquals(AppConfig.DEFAULT_SYSTEM_PROMPT, upgraded.globalSystemPrompt)
+        assertEquals(
+            listOf("语文作文", "英语作文", "精简解释", "翻译中文", "列要点", "核对计算"),
+            upgraded.quickPrompts.map { it.label }
+        )
+        assertEquals("sk-keep-me", upgraded.providers.single().apiKey)
+
+        // Custom prompt and quick prompts must remain untouched
+        val customConfig = upgraded.copy(
+            globalSystemPrompt = "My custom system prompt",
+            quickPrompts = listOf(QuickPrompt("custom", "自定义", "Custom text"))
+        )
+        val customFile = newStorageFile("custom.json")
+        val customRepo = ConfigRepository(customFile, cipher)
+        customRepo.save(customConfig)
+        val reloadedCustom = ConfigRepository(customFile, cipher).load()
+        assertEquals("My custom system prompt", reloadedCustom.globalSystemPrompt)
+        assertEquals(listOf("自定义"), reloadedCustom.quickPrompts.map { it.label })
     }
 
     @Test

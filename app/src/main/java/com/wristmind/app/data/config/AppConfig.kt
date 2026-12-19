@@ -89,12 +89,36 @@ data class AppConfig(
     val maxAgentRounds: Int = 5
 ) {
     companion object {
+        const val LEGACY_DEFAULT_SYSTEM_PROMPT =
+            "你是一个运行在智能手表上的 AI 助手。请用简洁清晰的中文回答，控制篇幅，重点突出，适合小屏幕快速阅读。"
+
+        val LEGACY_DEFAULT_QUICK_PROMPT_IDS = listOf("concise", "translate", "bullets", "verify_calc")
+
+        const val DEFAULT_SYSTEM_PROMPT: String =
+            "你是一个运行在智能手表上的 AI 助手。平时请用简洁清晰的中文回答，重点突出，适合小屏幕阅读。\n" +
+                "写作专项规则：\n" +
+                "1. 语文作文：默认写成议论文，字数控制在约 850 字（820~880 字），立意鲜明、论点清晰、结构严谨（引论—分论点本论—结论），分段明确。\n" +
+                "2. 英语作文：字数控制在约 180 词（165~195 words），结构清晰，合理分段（一般 3~4 段），句式自然地道。\n" +
+                "3. 字数核验：凡涉及语文作文、英语作文或用户指定字数/词数要求时，必须在输出终稿前调用 count_text 工具精确统计初稿字数/词数（中文传入 mode=\"chinese\" 与 target，英文传入 mode=\"english\" 与 target）；若偏少或偏多，先调整篇幅并再次调用 count_text 核验，达标后再输出完整终稿。"
+
         fun default(): AppConfig = AppConfig(
             providers = emptyList(),
             activeProviderId = null,
             activeModelId = null,
-            globalSystemPrompt = "你是一个运行在智能手表上的 AI 助手。请用简洁清晰的中文回答，控制篇幅，重点突出，适合小屏幕快速阅读。",
+            globalSystemPrompt = DEFAULT_SYSTEM_PROMPT,
             quickPrompts = listOf(
+                QuickPrompt(
+                    id = "zh_essay",
+                    label = "语文作文",
+                    prompt = "请写一篇约850字的语文议论文，观点与结构清晰、合理分段，输出终稿前先调用 count_text 核对字数。题目/材料：",
+                    autoSend = false
+                ),
+                QuickPrompt(
+                    id = "en_essay",
+                    label = "英语作文",
+                    prompt = "请写一篇约180词的英语作文，结构清晰、合理分段，输出终稿前先调用 count_text 核对词数。题目/要求：",
+                    autoSend = false
+                ),
                 QuickPrompt(
                     id = "concise",
                     label = "精简解释",
