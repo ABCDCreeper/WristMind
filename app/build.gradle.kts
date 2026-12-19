@@ -1,4 +1,13 @@
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Properties
+
+val buildInstant: Instant = Instant.now()
+val buildVersionCode: Int = buildInstant.epochSecond.toInt()
+val buildVersionName: String = DateTimeFormatter.ofPattern("yyyy.MM.dd.HHmm")
+    .withZone(ZoneId.systemDefault())
+    .format(buildInstant)
 
 plugins {
     alias(libs.plugins.android.application)
@@ -32,8 +41,8 @@ android {
         applicationId = "com.wristmind.app"
         minSdk = 30
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = buildVersionCode
+        versionName = buildVersionName
     }
 
     signingConfigs {
