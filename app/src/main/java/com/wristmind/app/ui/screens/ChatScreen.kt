@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -290,6 +291,10 @@ fun ChatScreen(
             }
         }
 
+        val lastPersistedAssistantId = renderedPersisted
+            .lastOrNull { it is PersistedRenderItem.Assistant }
+            ?.entity
+            ?.id
         var userTurnNumber = 0
         for ((itemIndex, itemData) in renderedPersisted.withIndex()) {
             when (itemData) {
@@ -431,6 +436,13 @@ fun ChatScreen(
                                             onNext = { viewModel.switchBranch(branchInfo.branchNodeId, +1) }
                                         )
                                     }
+                                }
+                                if (entity.id == lastPersistedAssistantId) {
+                                    QuickFollowUpRow(
+                                        onSendFollowUp = { prompt ->
+                                            viewModel.sendMessage(prompt)
+                                        }
+                                    )
                                 }
                             }
                         }
@@ -923,6 +935,49 @@ private fun BranchSwitcherChip(
                 fontWeight = FontWeight.Bold,
                 color = if (enabled) WristMindColors.AccentBright else WristMindColors.TextTertiary
             )
+        }
+    }
+}
+
+private val FOLLOW_UP_PRESETS: List<Pair<String, String>> = listOf(
+    "精简点" to "请把上面内容再精简一半，只保留最核心要点。",
+    "换个例子" to "请换一个更贴切、有说服力的例子重写或补充说明。",
+    "查字数" to "请调用 count_text 工具统计上面正文当前的准确字数/词数，并告诉我是否符合字数要求。"
+)
+
+@Composable
+private fun QuickFollowUpRow(
+    onSendFollowUp: (String) -> Unit
+) {
+    val haptic = rememberWatchHaptic()
+    LazyRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        items(
+            items = FOLLOW_UP_PRESETS,
+            key = { it.first }
+        ) { (label, prompt) ->
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(WristMindColors.Surface)
+                    .clickable {
+                        haptic(WatchHaptic.CONFIRM)
+                        onSendFollowUp(prompt)
+                    }
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.bodyExtraSmall,
+                    color = WristMindColors.AccentBright,
+                    maxLines = 1
+                )
+            }
         }
     }
 }
