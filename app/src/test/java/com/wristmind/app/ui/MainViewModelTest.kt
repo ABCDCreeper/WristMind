@@ -14,6 +14,7 @@ import com.wristmind.app.data.config.SecretCipher
 import com.wristmind.app.data.db.ChatDao
 import com.wristmind.app.data.db.ConversationEntity
 import com.wristmind.app.data.db.MessageEntity
+import com.wristmind.app.lan.FetchModelsResult
 import com.wristmind.app.lan.LanConfigServer
 import com.wristmind.app.lan.OpenAiModelTester
 import com.wristmind.app.network.OkHttpFactory
@@ -667,6 +668,46 @@ class MainViewModelTest {
         assertTrue(vm.keepScreenOn.value)
         vm.setReaderActive(false)
         assertFalse(vm.keepScreenOn.value)
+    }
+
+    @Test
+    fun fetchModelsAndAddOrSelect_fetchesRemoteListAndDeduplicatesModels() = runBlocking {
+        configureModel()
+        val engine = AgentEngine(
+            clientProvider = OkHttpFactory::clientFor,
+            toolRegistry = ToolRegistry(listOf(CalculateTool())),
+            coalesceIntervalMs = 15L
+        )
+        val vm = MainViewModel(
+            configRepository = configRepo,
+            chatDao = fakeDao,
+            agentEngine = engine,
+            localImportDir = localImportDir,
+            modelFetcher = { _, _ ->
+                FetchModelsResult(
+                    ok = true,
+                    models = listOf("gpt-test", "qwen-max"),
+                    latencyMs = 25L,
+                    message = "已获取 2 个模型"
+                )
+            }
+        )
+
+        vm.fetchModelsForProvider("p1")
+        waitUntil { !vm.remoteModelsState.value.isLoading && vm.remoteModelsState.value.models.isNotEmpty() }
+        assertEquals(listOf("gpt-test", "qwen-max"), vm.remoteModelsState.value.models)
+
+        // First call adds new model and activates it
+        vm.addOrSelectRemoteModel("p1", "qwen-max")
+        val modelsAfterAdd = vm.configFlow.value.providers.single { it.id == "p1" }.models
+        assertEquals(3, modelsAfterAdd.size)
+        assertEquals("qwen-max", vm.activeModel.value?.model?.modelId)
+
+        // Second call selects existing model without creating a duplicate
+        vm.addOrSelectRemoteModel("p1", "gpt-test")
+        val modelsAfterSelect = vm.configFlow.value.providers.single { it.id == "p1" }.models
+        assertEquals(3, modelsAfterSelect.size)
+        assertEquals("gpt-test", vm.activeModel.value?.model?.modelId)
     }
 
     private class InMemoryChatDao : ChatDao {

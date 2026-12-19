@@ -19,13 +19,16 @@ import com.wristmind.app.data.config.FontScaleOption
 import com.wristmind.app.data.config.ModelConfig
 import com.wristmind.app.data.config.PromptPreset
 import com.wristmind.app.data.config.ProviderConfig
+import com.wristmind.app.data.config.ProxyConfig
 import com.wristmind.app.data.config.ResolvedModel
 import com.wristmind.app.data.config.ToolToggles
 import com.wristmind.app.data.db.ChatDao
 import com.wristmind.app.data.db.ConversationEntity
 import com.wristmind.app.data.db.MessageEntity
+import com.wristmind.app.lan.FetchModelsResult
 import com.wristmind.app.lan.LanConfigServer
 import com.wristmind.app.lan.LanServerSession
+import com.wristmind.app.lan.OpenAiModelFetcher
 import com.wristmind.app.lan.OpenAiModelTester
 import com.wristmind.app.lan.QrCodeMatrix
 import com.wristmind.app.lan.QrMatrix
@@ -99,6 +102,15 @@ data class LanConfigUiState(
     val error: String? = null
 )
 
+@Immutable
+data class RemoteModelsUiState(
+    val providerId: String? = null,
+    val isLoading: Boolean = false,
+    val models: List<String> = emptyList(),
+    val error: String? = null,
+    val notice: String? = null
+)
+
 @Serializable
 internal data class PersistedToolTraceDto(
     val id: String,
@@ -165,10 +177,12 @@ class MainViewModel(
     private val agentEngine: AgentEngine,
     private val localImportDir: File?,
     private val appPackageName: String = "com.wristmind.app",
+    private val modelFetcher: suspend (ProviderConfig, ProxyConfig) -> FetchModelsResult = OpenAiModelFetcher::fetch,
     lanServerFactory: (onConfigSynced: () -> Unit, onStopped: () -> Unit) -> LanConfigServer = { onSynced, onStopped ->
         LanConfigServer(
             configRepository = configRepository,
             modelTester = OpenAiModelTester::test,
+            modelFetcher = OpenAiModelFetcher::fetch,
             onConfigSynced = onSynced,
             onStopped = onStopped
         )
@@ -256,6 +270,11 @@ class MainViewModel(
 
     private val _lanUiState = MutableStateFlow(LanConfigUiState())
     val lanUiState: StateFlow<LanConfigUiState> = _lanUiState.asStateFlow()
+
+    private val _remoteModelsState = MutableStateFlow(RemoteModelsUiState())
+    val remoteModelsState: StateFlow<RemoteModelsUiState> = _remoteModelsState.asStateFlow()
+
+    private var fetchModelsJob: Job? = null
 
     val isGenerating: StateFlow<Boolean> = _liveTurnState
         .map { it?.isGenerating == true }
@@ -798,6 +817,105 @@ class MainViewModel(
     fun setPromptPreset(preset: PromptPreset) {
         val current = configFlow.value
         configRepository.save(current.copy(activePromptPreset = preset))
+    }
+
+    fun fetchModelsForProvider(providerId: String) {
+        val current = configFlow.value
+        val provider = current.providers.firstOrNull { it.id == providerId }
+        if (provider == null) {
+            _remoteModelsState.value = RemoteModelsUiState(
+                providerId = providerId,
+                isLoading = false,
+                error = "未找到对应的 API 服务商"
+            )
+            return
+        }
+
+        fetchModelsJob?.cancel()
+        _remoteModelsState.value = RemoteModelsUiState(
+            providerId = providerId,
+            isLoading = true,
+            models = emptyList(),
+            error = null,
+            notice = null
+        )
+
+        fetchModelsJob = viewModelScope.launch {
+            try {
+                val result = modelFetcher(provider, current.proxyConfig)
+                if (result.ok) {
+                    _remoteModelsState.value = RemoteModelsUiState(
+                        providerId = providerId,
+                        isLoading = false,
+                        models = result.models,
+                        error = if (result.models.isEmpty()) result.message.ifBlank { "未返回任何模型" } else null,
+                        notice = if (result.models.isNotEmpty()) result.message else null
+                    )
+                } else {
+                    _remoteModelsState.value = RemoteModelsUiState(
+                        providerId = providerId,
+                        isLoading = false,
+                        models = emptyList(),
+                        error = result.message.ifBlank { "获取模型列表失败" }
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _remoteModelsState.value = RemoteModelsUiState(
+                    providerId = providerId,
+                    isLoading = false,
+                    models = emptyList(),
+                    error = e.message?.takeIf { it.isNotBlank() } ?: "获取模型列表失败"
+                )
+            }
+        }
+    }
+
+    fun addOrSelectRemoteModel(providerId: String, remoteModelId: String) {
+        val trimmedId = remoteModelId.trim()
+        if (trimmedId.isEmpty()) return
+        val current = configFlow.value
+        val providerIndex = current.providers.indexOfFirst { it.id == providerId }
+        if (providerIndex < 0) return
+
+        val provider = current.providers[providerIndex]
+        val existingModel = provider.models.firstOrNull { it.modelId == trimmedId }
+        if (existingModel != null) {
+            configRepository.save(
+                current.copy(
+                    activeProviderId = providerId,
+                    activeModelId = existingModel.id
+                )
+            )
+            _remoteModelsState.update { state ->
+                state.copy(notice = "已切换至 $trimmedId", error = null)
+            }
+            return
+        }
+
+        val newModel = ModelConfig(
+            id = "m_" + UUID.randomUUID().toString().take(8),
+            displayName = trimmedId,
+            modelId = trimmedId,
+            supportsTools = true
+        )
+        val updatedProviders = current.providers.toMutableList()
+        updatedProviders[providerIndex] = provider.copy(models = provider.models + newModel)
+        configRepository.save(
+            current.copy(
+                providers = updatedProviders,
+                activeProviderId = providerId,
+                activeModelId = newModel.id
+            )
+        )
+        _remoteModelsState.update { state ->
+            state.copy(notice = "已添加并启用 $trimmedId", error = null)
+        }
+    }
+
+    fun dismissRemoteModelsNotice() {
+        _remoteModelsState.update { it.copy(notice = null) }
     }
 
     fun importLocalJsonFile() {

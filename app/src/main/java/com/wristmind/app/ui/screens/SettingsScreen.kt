@@ -53,7 +53,8 @@ import com.wristmind.app.ui.theme.WristMindColors
 @Composable
 fun SettingsScreen(
     viewModel: MainViewModel,
-    onNavigateLanConfig: () -> Unit
+    onNavigateLanConfig: () -> Unit,
+    onNavigateFetchModels: () -> Unit
 ) {
     val config by viewModel.configFlow.collectAsStateWithLifecycle()
     val allModels by viewModel.allModels.collectAsStateWithLifecycle()
@@ -133,6 +134,25 @@ fun SettingsScreen(
                     item = item,
                     onSelect = { viewModel.selectModel(item.provider.id, item.model.id) }
                 )
+            }
+        }
+
+        if (config.providers.isNotEmpty()) {
+            item(key = "fetch_models_cta") {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    WatchTonalPillButton(
+                        label = stringResource(R.string.settings_fetch_models),
+                        modifier = if (isRound) {
+                            Modifier.widthIn(min = 136.dp, max = 164.dp)
+                        } else {
+                            Modifier.fillMaxWidth()
+                        },
+                        onClick = onNavigateFetchModels
+                    )
+                }
             }
         }
 

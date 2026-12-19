@@ -19,6 +19,7 @@ import com.wristmind.app.tile.WristMindTileService
 import com.wristmind.app.ui.MainViewModel
 import com.wristmind.app.ui.screens.ChatScreen
 import com.wristmind.app.ui.screens.ComposeInputScreen
+import com.wristmind.app.ui.screens.FetchModelsScreen
 import com.wristmind.app.ui.screens.HistoryScreen
 import com.wristmind.app.ui.screens.LanConfigScreen
 import com.wristmind.app.ui.screens.ReaderScreen
@@ -33,6 +34,7 @@ object Routes {
     const val READER = "reader"
     const val HISTORY = "history"
     const val SETTINGS = "settings"
+    const val FETCH_MODELS = "fetch_models"
     const val LAN_CONFIG = "lan_config"
 }
 
@@ -192,8 +194,14 @@ class MainActivity : ComponentActivity() {
                                 viewModel = mainViewModel,
                                 onNavigateLanConfig = {
                                     navController.navigate(Routes.LAN_CONFIG) { launchSingleTop = true }
+                                },
+                                onNavigateFetchModels = {
+                                    navController.navigate(Routes.FETCH_MODELS) { launchSingleTop = true }
                                 }
                             )
+                        }
+                        composable(Routes.FETCH_MODELS) {
+                            FetchModelsScreen(viewModel = mainViewModel)
                         }
                         composable(Routes.LAN_CONFIG) {
                             LanConfigScreen(viewModel = mainViewModel)
