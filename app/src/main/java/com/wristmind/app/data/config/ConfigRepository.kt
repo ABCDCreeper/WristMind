@@ -94,8 +94,14 @@ class ConfigRepository(
         val modelId = current.activeModelId ?: return null
         val provider = current.providers.firstOrNull { it.id == providerId } ?: return null
         val model = provider.models.firstOrNull { it.id == modelId } ?: return null
-        val effectivePrompt = model.systemPromptOverride?.takeIf { it.isNotBlank() }
+        val basePrompt = model.systemPromptOverride?.takeIf { it.isNotBlank() }
             ?: current.globalSystemPrompt
+        val presetDirective = current.activePromptPreset.promptInstruction()
+        val effectivePrompt = when {
+            presetDirective.isBlank() -> basePrompt
+            basePrompt.isBlank() -> presetDirective
+            else -> "$basePrompt\n\n$presetDirective"
+        }
         return ResolvedModel(
             provider = provider,
             model = model,

@@ -40,6 +40,7 @@ import com.wristmind.app.R
 import com.wristmind.app.agent.ToolCallTrace
 import com.wristmind.app.data.chat.BranchInfo
 import com.wristmind.app.data.chat.ContextWindowBuilder
+import com.wristmind.app.data.config.PromptPreset
 import com.wristmind.app.data.db.MessageEntity
 import com.wristmind.app.ui.MainViewModel
 import com.wristmind.app.ui.StatusBanner
@@ -138,6 +139,12 @@ fun ChatScreen(
             activeModelName = activeModel?.model?.displayName,
             modelLabel = modelLabel,
             agentEnabled = config.agentEnabled,
+            activePreset = config.activePromptPreset,
+            onCyclePreset = {
+                val all = PromptPreset.entries
+                val next = all[(all.indexOf(config.activePromptPreset) + 1) % all.size]
+                viewModel.setPromptPreset(next)
+            },
             chatBanner = chatBanner,
             onDismissBanner = viewModel::dismissChatBanner,
             onNavigateInput = onNavigateInput,
@@ -533,6 +540,8 @@ private fun ChatEmptyScreen(
     activeModelName: String?,
     modelLabel: String,
     agentEnabled: Boolean,
+    activePreset: PromptPreset,
+    onCyclePreset: () -> Unit,
     chatBanner: StatusBanner?,
     onDismissBanner: () -> Unit,
     onNavigateInput: () -> Unit,
@@ -645,13 +654,47 @@ private fun ChatEmptyScreen(
                     )
                 }
             } else {
-                ModelStatusPill(
-                    modelName = modelLabel,
-                    isModelConfigured = true,
-                    agentEnabled = agentEnabled,
-                    onClick = onNavigateSettings,
-                    modifier = Modifier.widthIn(max = if (isRound) 140.dp else 220.dp)
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ModelStatusPill(
+                        modelName = modelLabel,
+                        isModelConfigured = true,
+                        agentEnabled = agentEnabled,
+                        onClick = onNavigateSettings,
+                        modifier = Modifier.widthIn(max = if (isRound) 118.dp else 170.dp)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(
+                                if (activePreset == PromptPreset.GENERAL) {
+                                    WristMindColors.SurfaceLow
+                                } else {
+                                    WristMindColors.AccentContainer
+                                }
+                            )
+                            .clickable {
+                                haptic(WatchHaptic.TAP)
+                                onCyclePreset()
+                            }
+                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = activePreset.shortLabel(),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = if (activePreset == PromptPreset.GENERAL) {
+                                WristMindColors.TextSecondary
+                            } else {
+                                WristMindColors.AccentBright
+                            },
+                            maxLines = 1
+                        )
+                    }
+                }
 
                 if (isRound) {
                     Row(

@@ -35,6 +35,7 @@ import androidx.wear.compose.material3.SwitchButtonDefaults
 import androidx.wear.compose.material3.Text
 import com.wristmind.app.R
 import com.wristmind.app.data.config.FontScaleOption
+import com.wristmind.app.data.config.PromptPreset
 import com.wristmind.app.ui.MainViewModel
 import com.wristmind.app.ui.ModelListItem
 import com.wristmind.app.ui.components.AdaptiveWatchListScaffold
@@ -133,6 +134,17 @@ fun SettingsScreen(
                     onSelect = { viewModel.selectModel(item.provider.id, item.model.id) }
                 )
             }
+        }
+
+        item(key = "section_preset") {
+            SettingsSectionTitle(stringResource(R.string.settings_preset_section))
+        }
+
+        item(key = "prompt_preset_selector") {
+            PromptPresetSelectorGrid(
+                selected = config.activePromptPreset,
+                onSelect = viewModel::setPromptPreset
+            )
         }
 
         item(key = "agent_master_switch") {
@@ -437,6 +449,55 @@ private fun SettingsSwitchItem(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+@Composable
+private fun PromptPresetSelectorGrid(
+    selected: PromptPreset,
+    onSelect: (PromptPreset) -> Unit
+) {
+    val haptic = rememberWatchHaptic()
+    val rows = listOf(
+        listOf(PromptPreset.GENERAL, PromptPreset.CHINESE_ESSAY),
+        listOf(PromptPreset.ENGLISH_ESSAY, PromptPreset.STEM_SOLVER)
+    )
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        for (rowPresets in rows) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                for (preset in rowPresets) {
+                    val isSelected = preset == selected
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(CircleShape)
+                            .background(
+                                if (isSelected) WristMindColors.PrimaryButton else WristMindColors.SurfaceLow
+                            )
+                            .clickable {
+                                haptic(WatchHaptic.TAP)
+                                onSelect(preset)
+                            }
+                            .padding(vertical = 7.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = preset.shortLabel(),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isSelected) WristMindColors.OnAccent else WristMindColors.TextSecondary,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

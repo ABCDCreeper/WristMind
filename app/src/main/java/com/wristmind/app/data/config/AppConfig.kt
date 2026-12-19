@@ -20,6 +20,31 @@ enum class FontScaleOption {
 }
 
 @Serializable
+enum class PromptPreset {
+    GENERAL,
+    CHINESE_ESSAY,
+    ENGLISH_ESSAY,
+    STEM_SOLVER;
+
+    fun shortLabel(): String = when (this) {
+        GENERAL -> "通用"
+        CHINESE_ESSAY -> "语文"
+        ENGLISH_ESSAY -> "英语"
+        STEM_SOLVER -> "理科"
+    }
+
+    fun promptInstruction(): String = when (this) {
+        GENERAL -> ""
+        CHINESE_ESSAY ->
+            "当前场景预设：语文议论文写作。请围绕题目立意鲜明、分论点清晰，结构为引论—本论—结论，分段明确，目标约 850 字（820~880 字），输出终稿前务必调用 count_text（mode=\"chinese\", target=850）核验字数。"
+        ENGLISH_ESSAY ->
+            "当前场景预设：英语作文写作。请使用自然地道的表达，结构清晰并分为 3~4 段，目标约 180 词（165~195 words），输出终稿前务必调用 count_text（mode=\"english\", target=180）核验词数。"
+        STEM_SOLVER ->
+            "当前场景预设：理科解题助手。请分步骤清晰作答，公式表达规范简洁，凡涉及数值计算、方程求解或单位换算务必优先调用 calculate 工具核验。"
+    }
+}
+
+@Serializable
 data class ToolToggles(
     val webSearch: Boolean = true,
     val calculate: Boolean = true,
@@ -86,7 +111,8 @@ data class AppConfig(
     val fontScale: FontScaleOption,
     val maxHistoryMessages: Int = 12,
     val maxHistoryChars: Int = 16000,
-    val maxAgentRounds: Int = 5
+    val maxAgentRounds: Int = 5,
+    val activePromptPreset: PromptPreset = PromptPreset.GENERAL
 ) {
     companion object {
         const val LEGACY_DEFAULT_SYSTEM_PROMPT =
@@ -151,7 +177,8 @@ data class AppConfig(
             fontScale = FontScaleOption.MEDIUM,
             maxHistoryMessages = 12,
             maxHistoryChars = 16000,
-            maxAgentRounds = 5
+            maxAgentRounds = 5,
+            activePromptPreset = PromptPreset.GENERAL
         )
     }
 }

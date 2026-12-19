@@ -56,6 +56,7 @@
 
     <string name="settings_title">设置</string>
     <string name="settings_model_section">切换模型</string>
+    <string name="settings_preset_section">场景预设</string>
     <string name="settings_no_models">尚未配置模型</string>
     <string name="settings_agent_title">Agent 模式</string>
     <string name="settings_agent_desc">启用联网与工具调用</string>

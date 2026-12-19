@@ -17,6 +17,7 @@ import com.wristmind.app.data.config.AppConfig
 import com.wristmind.app.data.config.ConfigRepository
 import com.wristmind.app.data.config.FontScaleOption
 import com.wristmind.app.data.config.ModelConfig
+import com.wristmind.app.data.config.PromptPreset
 import com.wristmind.app.data.config.ProviderConfig
 import com.wristmind.app.data.config.ResolvedModel
 import com.wristmind.app.data.config.ToolToggles
@@ -792,6 +793,11 @@ class MainViewModel(
     fun setFontScale(fontScale: FontScaleOption) {
         val current = configFlow.value
         configRepository.save(current.copy(fontScale = fontScale))
+    }
+
+    fun setPromptPreset(preset: PromptPreset) {
+        val current = configFlow.value
+        configRepository.save(current.copy(activePromptPreset = preset))
     }
 
     fun importLocalJsonFile() {

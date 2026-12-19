@@ -304,6 +304,30 @@ class ConfigRepositoryTest {
     }
 
     @Test
+    fun resolveActiveModel_appendsPromptPresetInstructionOnlyWhenNonGeneral() {
+        val file = newStorageFile("preset.json")
+        val repo = ConfigRepository(file, TestXorCipher())
+        val base = sampleConfig().copy(globalSystemPrompt = "Base prompt", activePromptPreset = PromptPreset.GENERAL)
+        repo.save(base)
+        assertEquals("Base prompt", repo.resolveActiveModel()!!.effectiveSystemPrompt)
+
+        repo.save(base.copy(activePromptPreset = PromptPreset.CHINESE_ESSAY))
+        val zhPrompt = repo.resolveActiveModel()!!.effectiveSystemPrompt
+        assertTrue(zhPrompt.startsWith("Base prompt\n\n"))
+        assertTrue(zhPrompt.contains("850"))
+        assertTrue(zhPrompt.contains("count_text"))
+
+        repo.save(base.copy(activePromptPreset = PromptPreset.ENGLISH_ESSAY))
+        val enPrompt = repo.resolveActiveModel()!!.effectiveSystemPrompt
+        assertTrue(enPrompt.contains("180"))
+        assertTrue(enPrompt.contains("count_text"))
+
+        repo.save(base.copy(activePromptPreset = PromptPreset.STEM_SOLVER))
+        val stemPrompt = repo.resolveActiveModel()!!.effectiveSystemPrompt
+        assertTrue(stemPrompt.contains("calculate"))
+    }
+
+    @Test
     fun androidKeystoreCipher_fallsBackGracefullyWhenKeystoreUnavailable() {
         val cipher = AndroidKeystoreCipher()
         assertEquals("", cipher.encrypt(""))

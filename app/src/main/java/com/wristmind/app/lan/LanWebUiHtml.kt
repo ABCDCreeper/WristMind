@@ -454,13 +454,24 @@ textarea {
             <input type="number" id="max-agent-rounds" min="1" max="15">
           </div>
         </div>
-        <div class="field" style="max-width:260px;">
-          <label for="font-scale">手表正文显示字号</label>
-          <select id="font-scale">
-            <option value="SMALL">小 (Compact)</option>
-            <option value="MEDIUM">中 (默认)</option>
-            <option value="LARGE">大 (易读)</option>
-          </select>
+        <div class="grid-2" style="margin-top:8px;">
+          <div class="field">
+            <label for="prompt-preset">场景预设</label>
+            <select id="prompt-preset">
+              <option value="GENERAL">通用</option>
+              <option value="CHINESE_ESSAY">语文议论文（850字）</option>
+              <option value="ENGLISH_ESSAY">英语作文（180词）</option>
+              <option value="STEM_SOLVER">理科解题</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="font-scale">手表正文显示字号</label>
+            <select id="font-scale">
+              <option value="SMALL">小 (Compact)</option>
+              <option value="MEDIUM">中 (默认)</option>
+              <option value="LARGE">大 (易读)</option>
+            </select>
+          </div>
         </div>
       </div>
 
@@ -1071,6 +1082,7 @@ textarea {
     byId("max-history-messages").value = String(configState.maxHistoryMessages || 12);
     byId("max-history-chars").value = String(configState.maxHistoryChars || 16000);
     byId("max-agent-rounds").value = String(configState.maxAgentRounds || 5);
+    byId("prompt-preset").value = configState.activePromptPreset || "GENERAL";
     byId("font-scale").value = configState.fontScale || "MEDIUM";
 
     var px = configState.proxyConfig || {};
@@ -1109,6 +1121,7 @@ textarea {
     configState.maxHistoryMessages = Math.max(1, parseInt(byId("max-history-messages").value, 10) || 12);
     configState.maxHistoryChars = Math.max(500, parseInt(byId("max-history-chars").value, 10) || 16000);
     configState.maxAgentRounds = Math.max(1, parseInt(byId("max-agent-rounds").value, 10) || 5);
+    configState.activePromptPreset = byId("prompt-preset").value || "GENERAL";
     configState.fontScale = byId("font-scale").value || "MEDIUM";
 
     var existingProxyPass = (configState.proxyConfig && configState.proxyConfig.password) || "";
