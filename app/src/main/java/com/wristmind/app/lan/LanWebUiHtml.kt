@@ -402,13 +402,13 @@ textarea {
         <div class="card-head">
           <div>
             <div class="card-title">联网搜索引擎配置</div>
-            <div class="muted">默认使用内置免 Key 搜索；如需更稳定检索可填写 Bocha、Tavily、Serper、Brave 或自建 SearXNG。</div>
+            <div class="muted">默认使用国内直连免 Key 搜索（360 搜索 / 必应中文）；如需更稳定检索可填写 Bocha、Tavily、Serper、Brave 或自建 SearXNG。</div>
           </div>
         </div>
         <div class="field">
           <label for="search-provider">搜索提供方</label>
           <select id="search-provider">
-            <option value="FREE_FALLBACK">内置免费搜索（免 Key）</option>
+            <option value="FREE_FALLBACK">内置免费搜索（国内直连：360 / 必应，免 Key）</option>
             <option value="BOCHA">博查搜索 (Bocha)</option>
             <option value="TAVILY">Tavily Search</option>
             <option value="SERPER">Serper (Google)</option>

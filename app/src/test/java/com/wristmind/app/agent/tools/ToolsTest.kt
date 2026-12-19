@@ -242,6 +242,8 @@ class ToolsTest {
                 tavilyUrl = server.url("/tavily/search").toString(),
                 serperUrl = server.url("/serper/search").toString(),
                 braveUrl = server.url("/brave/search").toString(),
+                so360Url = server.url("/so360/s").toString(),
+                bingCnRssUrl = server.url("/bing/search").toString(),
                 duckDuckGoLiteUrl = server.url("/ddg/lite/").toString(),
                 wikipediaEnApiUrl = server.url("/wiki/en/api.php").toString(),
                 wikipediaZhApiUrl = server.url("/wiki/zh/api.php").toString()
@@ -391,8 +393,65 @@ class ToolsTest {
             val braveItems = json.parseToJsonElement(braveResult.output).jsonObject["results"]!!.jsonArray
             assertEquals("Brave desc", braveItems[0].jsonObject["snippet"]!!.jsonPrimitive.content)
 
-            // 6. FREE_FALLBACK: DDG Lite HTML then Wikipedia fallback when DDG fails
+            // 6. FREE_FALLBACK: 360 Search -> Bing CN RSS -> DDG Lite -> Wikipedia
             currentConfig = currentConfig.copy(provider = SearchProviderType.FREE_FALLBACK, apiKey = "")
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody(
+                        """
+                        <html><body><ul>
+                        <li class="res-list"><h3><a href="https://image.so.com/i?q=test">图片卡片</a></h3><p class="res-desc">应跳过垂直图片卡</p></li>
+                        <li class="res-list"><h3 class="res-title"><a href="https://www.so.com/link?m=abc" data-mdurl="https://so360.example/article">360 <b>议论文</b>指南</a></h3><p class="res-desc">结构清晰，论点明确 &amp; 850 字。</p></li>
+                        </ul></body></html>
+                        """.trimIndent()
+                    )
+            )
+            val so360Result = tool.execute(buildJsonObject { put("query", "议论文") })
+            assertFalse("360 Search fallback should succeed: ${so360Result.output}", so360Result.isError)
+            server.takeRequest()
+            val so360Json = json.parseToJsonElement(so360Result.output).jsonObject
+            assertEquals("SO360", so360Json["provider"]!!.jsonPrimitive.content)
+            val so360Items = so360Json["results"]!!.jsonArray
+            assertEquals(1, so360Items.size)
+            assertEquals("360 议论文指南", so360Items[0].jsonObject["title"]!!.jsonPrimitive.content)
+            assertEquals("https://so360.example/article", so360Items[0].jsonObject["url"]!!.jsonPrimitive.content)
+            assertEquals("结构清晰，论点明确 & 850 字。", so360Items[0].jsonObject["snippet"]!!.jsonPrimitive.content)
+
+            // 360 fails -> falls back to Bing CN RSS
+            server.enqueue(MockResponse().setResponseCode(503))
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .addHeader("Content-Type", "application/rss+xml; charset=utf-8")
+                    .setBody(
+                        """
+                        <?xml version="1.0" encoding="utf-8" ?>
+                        <rss version="2.0"><channel>
+                        <item>
+                          <title><![CDATA[必应 <b>中文</b>作文]]></title>
+                          <link>https://bingcn.example/essay?a=1&amp;b=2</link>
+                          <description><![CDATA[论据充分，分段合理 &amp; 范文解析]]></description>
+                        </item>
+                        </channel></rss>
+                        """.trimIndent()
+                    )
+            )
+            val bingResult = tool.execute(buildJsonObject { put("query", "作文") })
+            assertFalse("Bing CN RSS fallback should succeed: ${bingResult.output}", bingResult.isError)
+            server.takeRequest() // 360
+            server.takeRequest() // Bing CN RSS
+            val bingJson = json.parseToJsonElement(bingResult.output).jsonObject
+            assertEquals("BING_CN_RSS", bingJson["provider"]!!.jsonPrimitive.content)
+            val bingItems = bingJson["results"]!!.jsonArray
+            assertEquals(1, bingItems.size)
+            assertEquals("必应 中文作文", bingItems[0].jsonObject["title"]!!.jsonPrimitive.content)
+            assertEquals("https://bingcn.example/essay?a=1&b=2", bingItems[0].jsonObject["url"]!!.jsonPrimitive.content)
+            assertEquals("论据充分，分段合理 & 范文解析", bingItems[0].jsonObject["snippet"]!!.jsonPrimitive.content)
+
+            // 360 + Bing fail -> falls back to DDG Lite
+            server.enqueue(MockResponse().setResponseCode(503))
+            server.enqueue(MockResponse().setResponseCode(502))
             server.enqueue(
                 MockResponse()
                     .setResponseCode(200)
@@ -407,14 +466,18 @@ class ToolsTest {
             )
             val ddgResult = tool.execute(buildJsonObject { put("query", "ddg test") })
             assertFalse("DDG fallback should succeed: ${ddgResult.output}", ddgResult.isError)
-            server.takeRequest()
+            server.takeRequest() // 360
+            server.takeRequest() // Bing
+            server.takeRequest() // DDG
             val ddgItems = json.parseToJsonElement(ddgResult.output).jsonObject["results"]!!.jsonArray
             assertEquals(1, ddgItems.size)
             assertEquals("DDG Title", ddgItems[0].jsonObject["title"]!!.jsonPrimitive.content)
             assertEquals("https://ddg.example/page", ddgItems[0].jsonObject["url"]!!.jsonPrimitive.content)
             assertEquals("DDG snippet & details", ddgItems[0].jsonObject["snippet"]!!.jsonPrimitive.content)
 
-            // DDG fails (HTTP 403) -> falls back to Wikipedia OpenSearch
+            // 360 + Bing + DDG fail -> falls back to Wikipedia OpenSearch
+            server.enqueue(MockResponse().setResponseCode(503))
+            server.enqueue(MockResponse().setResponseCode(502))
             server.enqueue(MockResponse().setResponseCode(403))
             server.enqueue(
                 MockResponse()
@@ -423,6 +486,8 @@ class ToolsTest {
             )
             val wikiResult = tool.execute(buildJsonObject { put("query", "kotlin") })
             assertFalse("Wikipedia fallback should succeed: ${wikiResult.output}", wikiResult.isError)
+            server.takeRequest() // 360
+            server.takeRequest() // Bing
             server.takeRequest() // DDG
             server.takeRequest() // Wikipedia
             val wikiItems = json.parseToJsonElement(wikiResult.output).jsonObject["results"]!!.jsonArray
@@ -543,6 +608,8 @@ class ToolsTest {
         server.start()
         try {
             val endpoints = SearchEndpoints(
+                so360Url = server.url("/so360/s").toString(),
+                bingCnRssUrl = server.url("/bing/search").toString(),
                 duckDuckGoLiteUrl = server.url("/ddg/lite/").toString(),
                 wikipediaEnApiUrl = server.url("/wiki/en/api.php").toString()
             )
@@ -562,9 +629,11 @@ class ToolsTest {
 
             config = SearchConfig(provider = SearchProviderType.FREE_FALLBACK)
             server.enqueue(MockResponse().setResponseCode(503))
+            server.enqueue(MockResponse().setResponseCode(502))
+            server.enqueue(MockResponse().setResponseCode(503))
             server.enqueue(MockResponse().setResponseCode(500))
-            val bothFailed = tool.execute(buildJsonObject { put("query", "watch") })
-            assertTrue("When both DDG and Wikipedia fail, should return error", bothFailed.isError)
+            val allFailed = tool.execute(buildJsonObject { put("query", "watch") })
+            assertTrue("When all 4 fallback tiers fail, should return error", allFailed.isError)
         } finally {
             server.shutdown()
         }
@@ -612,6 +681,8 @@ class ToolsTest {
         server.start()
         try {
             val endpoints = SearchEndpoints(
+                so360Url = server.url("/so360/s").toString(),
+                bingCnRssUrl = server.url("/bing/search").toString(),
                 duckDuckGoLiteUrl = server.url("/ddg/lite/").toString(),
                 wikipediaEnApiUrl = server.url("/wiki/en/api.php").toString()
             )
@@ -625,31 +696,29 @@ class ToolsTest {
                 endpoints = endpoints
             )
 
-            // 1. Oversized DDG Lite HTML (> 512 KB): keeps early hit, discards hits past 512 KB
+            // 1. Oversized 360 Search HTML (> 512 KB): keeps early hit, discards hits past 512 KB
             val padding = "x".repeat(520 * 1024)
-            val hugeDdgHtml = """
-                <html><body><table>
-                <tr><td><a rel="nofollow" href="https://early.example/1" class='result-link'>Early Hit</a></td></tr>
-                <tr><td class='result-snippet'>Early snippet</td></tr>
-                <tr><td>$padding</td></tr>
-                <tr><td><a rel="nofollow" href="https://late.example/2" class='result-link'>LATE_RESULT_BEYOND_512KB</a></td></tr>
-                <tr><td class='result-snippet'>Late snippet</td></tr>
-                </table></body></html>
+            val hugeSo360Html = """
+                <html><body><ul>
+                <li class="res-list"><h3><a href="https://early.example/1">Early Hit</a></h3><p class="res-desc">Early snippet</p></li>
+                <li class="res-list"><p>$padding</p></li>
+                <li class="res-list"><h3><a href="https://late.example/2">LATE_RESULT_BEYOND_512KB</a></h3><p class="res-desc">Late snippet</p></li>
+                </ul></body></html>
             """.trimIndent()
             server.enqueue(
                 MockResponse()
                     .setResponseCode(200)
                     .addHeader("Content-Type", "text/html; charset=utf-8")
-                    .setBody(hugeDdgHtml)
+                    .setBody(hugeSo360Html)
             )
 
-            val ddgResult = tool.execute(buildJsonObject {
-                put("query", "oversized ddg")
+            val so360Result = tool.execute(buildJsonObject {
+                put("query", "oversized so360")
                 put("max_results", 4)
             })
-            assertFalse("Expected DDG capped read to succeed: ${ddgResult.output}", ddgResult.isError)
-            assertTrue(ddgResult.output.contains("Early Hit"))
-            assertFalse("Results past 512 KB must not be read", ddgResult.output.contains("LATE_RESULT_BEYOND_512KB"))
+            assertFalse("Expected 360 capped read to succeed: ${so360Result.output}", so360Result.isError)
+            assertTrue(so360Result.output.contains("Early Hit"))
+            assertFalse("Results past 512 KB must not be read", so360Result.output.contains("LATE_RESULT_BEYOND_512KB"))
 
             // 2. Oversized SearXNG JSON (> 512 KB): bounded read truncates safely without OOM
             config = config.copy(provider = SearchProviderType.SEARXNG)

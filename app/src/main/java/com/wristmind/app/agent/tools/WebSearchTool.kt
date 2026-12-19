@@ -35,6 +35,8 @@ data class SearchEndpoints(
     val tavilyUrl: String = "https://api.tavily.com/search",
     val serperUrl: String = "https://google.serper.dev/search",
     val braveUrl: String = "https://api.search.brave.com/res/v1/web/search",
+    val so360Url: String = "https://www.so.com/s",
+    val bingCnRssUrl: String = "https://cn.bing.com/search",
     val duckDuckGoLiteUrl: String = "https://lite.duckduckgo.com/lite/",
     val wikipediaEnApiUrl: String = "https://en.wikipedia.org/w/api.php",
     val wikipediaZhApiUrl: String = "https://zh.wikipedia.org/w/api.php"
@@ -308,45 +310,89 @@ class WebSearchTool(
         query: String,
         maxResults: Int
     ): Pair<String, List<SearchResultItem>> {
-        var ddgError: Throwable? = null
-        val ddgResults = try {
-            searchDuckDuckGoLite(client, query, maxResults)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            currentCoroutineContext().ensureActive()
-            ddgError = e
-            emptyList()
-        }
+        val fallbackClient = client.newBuilder()
+            .connectTimeout(FREE_FALLBACK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .readTimeout(FREE_FALLBACK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .callTimeout(FREE_FALLBACK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .build()
 
-        if (ddgResults.isNotEmpty()) {
-            return "DUCKDUCKGO_LITE" to ddgResults
-        }
+        val tiers: List<Pair<String, suspend () -> List<SearchResultItem>>> = listOf(
+            "SO360" to { searchSo360(fallbackClient, query, maxResults) },
+            "BING_CN_RSS" to { searchBingCnRss(fallbackClient, query, maxResults) },
+            "DUCKDUCKGO_LITE" to { searchDuckDuckGoLite(fallbackClient, query, maxResults) },
+            "WIKIPEDIA" to { searchWikipediaOpenSearch(fallbackClient, query, maxResults) }
+        )
 
-        val wikiResults = try {
-            searchWikipediaOpenSearch(client, query, maxResults)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            currentCoroutineContext().ensureActive()
-            if (ddgError != null) {
-                throw IllegalStateException(
-                    "DuckDuckGo (${ddgError.message}) and Wikipedia (${e.message}) both failed",
-                    e
-                )
+        val errors = mutableListOf<String>()
+        var lastEmptyProvider: String? = null
+
+        for ((label, runner) in tiers) {
+            val items = try {
+                runner()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                errors.add("$label (${e.message ?: e::class.simpleName})")
+                null
             }
-            throw e
+            if (items != null) {
+                if (items.isNotEmpty()) {
+                    return label to items
+                }
+                lastEmptyProvider = label
+            }
         }
 
-        if (wikiResults.isNotEmpty()) {
-            return "WIKIPEDIA" to wikiResults
+        if (lastEmptyProvider != null) {
+            return (if (errors.isEmpty()) "FREE_FALLBACK" else lastEmptyProvider) to emptyList()
         }
+        throw IllegalStateException("All free search fallbacks failed: ${errors.joinToString("; ")}")
+    }
 
-        if (ddgError != null) {
-            // Wikipedia succeeded with 0 items after DDG error: still return empty Wikipedia result cleanly
-            return "WIKIPEDIA" to emptyList()
-        }
-        return "FREE_FALLBACK" to emptyList()
+    private suspend fun searchSo360(
+        client: OkHttpClient,
+        query: String,
+        maxResults: Int
+    ): List<SearchResultItem> {
+        val baseUrl = endpoints.so360Url.toHttpUrlOrNull()
+            ?: throw IllegalArgumentException("Invalid 360 Search URL")
+        val url = baseUrl.newBuilder()
+            .setQueryParameter("q", query)
+            .build()
+        val request = Request.Builder()
+            .url(url)
+            .get()
+            .header("User-Agent", DESKTOP_BROWSER_USER_AGENT)
+            .header("Accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8")
+            .header("Accept-Language", "zh-CN,zh;q=0.9")
+            .build()
+
+        val html = executeTextRequest(client, request, "360 Search")
+        return parseSo360Html(html, maxResults)
+    }
+
+    private suspend fun searchBingCnRss(
+        client: OkHttpClient,
+        query: String,
+        maxResults: Int
+    ): List<SearchResultItem> {
+        val baseUrl = endpoints.bingCnRssUrl.toHttpUrlOrNull()
+            ?: throw IllegalArgumentException("Invalid Bing CN Search URL")
+        val url = baseUrl.newBuilder()
+            .setQueryParameter("q", query)
+            .setQueryParameter("format", "rss")
+            .build()
+        val request = Request.Builder()
+            .url(url)
+            .get()
+            .header("User-Agent", DESKTOP_BROWSER_USER_AGENT)
+            .header("Accept", "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8")
+            .header("Accept-Language", "zh-CN,zh;q=0.9")
+            .build()
+
+        val xml = executeTextRequest(client, request, "Bing CN RSS")
+        return parseBingCnRssXml(xml, maxResults)
     }
 
     private suspend fun searchDuckDuckGoLite(
@@ -472,6 +518,102 @@ class WebSearchTool(
         return items
     }
 
+    private fun parseSo360Html(html: String, maxResults: Int): List<SearchResultItem> {
+        val items = ArrayList<SearchResultItem>(maxResults)
+        val seenUrls = HashSet<String>()
+        val listMatches = SO360_LI_REGEX.findAll(html).toList()
+
+        for (idx in listMatches.indices) {
+            if (items.size >= maxResults) break
+            val liMatch = listMatches[idx]
+            val start = liMatch.range.first
+            val nextLiStart = listMatches.getOrNull(idx + 1)?.range?.first ?: html.length
+            val h3Match = SO360_H3_REGEX.find(html, liMatch.range.last + 1) ?: continue
+            if (h3Match.range.first >= nextLiStart) continue
+
+            val closingLi = html.indexOf("</li>", h3Match.range.last + 1)
+            val end = if (closingLi in (h3Match.range.last + 1) until nextLiStart) {
+                closingLi
+            } else {
+                nextLiStart
+            }
+            val chunk = html.substring(start, end)
+            val h3Html = h3Match.groupValues[1]
+
+            val anchorMatch = SO360_ANCHOR_REGEX.find(h3Html) ?: continue
+            val rawHref = HtmlTextExtractor.decodeEntities(
+                anchorMatch.groupValues.drop(1).take(3).firstOrNull { it.isNotEmpty() }.orEmpty()
+            ).trim()
+            val rawMdUrl = SO360_MDURL_REGEX.find(chunk)?.groupValues?.getOrNull(1)?.let {
+                HtmlTextExtractor.decodeEntities(it).trim()
+            }
+
+            val candidateUrl = listOfNotNull(rawMdUrl, rawHref)
+                .firstOrNull { url ->
+                    val parsed = url.toHttpUrlOrNull()
+                    parsed != null && (parsed.scheme == "http" || parsed.scheme == "https")
+                } ?: continue
+            val parsedHost = candidateUrl.toHttpUrlOrNull()?.host?.lowercase().orEmpty()
+            if (parsedHost in BLOCKED_SO360_HOSTS ||
+                parsedHost.endsWith(".image.so.com") ||
+                parsedHost.endsWith(".video.so.com")
+            ) {
+                continue
+            }
+
+            val title = HtmlTextExtractor.extractPlainText(anchorMatch.groupValues[4], stripLayoutTags = false)
+            if (title.isEmpty()) continue
+            if (!seenUrls.add(candidateUrl)) continue
+
+            val afterH3 = if (h3Match.range.last + 1 < end) {
+                html.substring(h3Match.range.last + 1, end)
+            } else {
+                ""
+            }
+            val cleanedAfterH3 = SO360_NOISE_TAG_REGEX.replace(afterH3, " ")
+            val snippetRaw = SO360_SNIPPET_REGEX.find(cleanedAfterH3)?.groupValues?.getOrNull(2)
+                ?: cleanedAfterH3
+            val snippet = HtmlTextExtractor.extractPlainText(snippetRaw, stripLayoutTags = false)
+                .let { if (it.length > 240) it.take(240) else it }
+
+            items.add(SearchResultItem(title = title, url = candidateUrl, snippet = snippet))
+        }
+        return items
+    }
+
+    private fun parseBingCnRssXml(xml: String, maxResults: Int): List<SearchResultItem> {
+        val items = ArrayList<SearchResultItem>(maxResults)
+        for (itemMatch in RSS_ITEM_REGEX.findAll(xml)) {
+            if (items.size >= maxResults) break
+            val block = itemMatch.groupValues[1]
+            val title = extractXmlTagText(block, "title", decodeHtmlMarkup = true)
+            val link = extractXmlTagText(block, "link", decodeHtmlMarkup = false)
+            val snippet = extractXmlTagText(block, "description", decodeHtmlMarkup = true)
+                .let { if (it.length > 240) it.take(240) else it }
+
+            val parsed = link.toHttpUrlOrNull() ?: continue
+            if ((parsed.scheme == "http" || parsed.scheme == "https") && title.isNotEmpty()) {
+                items.add(SearchResultItem(title = title, url = link, snippet = snippet))
+            }
+        }
+        return items
+    }
+
+    private fun extractXmlTagText(block: String, tagName: String, decodeHtmlMarkup: Boolean): String {
+        val regex = when (tagName) {
+            "title" -> RSS_TITLE_REGEX
+            "link" -> RSS_LINK_REGEX
+            else -> RSS_DESCRIPTION_REGEX
+        }
+        val raw = regex.find(block)?.groupValues?.getOrNull(1)?.trim() ?: return ""
+        val unwrapped = CDATA_REGEX.matchEntire(raw)?.groupValues?.getOrNull(1) ?: raw
+        return if (decodeHtmlMarkup) {
+            HtmlTextExtractor.extractPlainText(unwrapped, stripLayoutTags = false)
+        } else {
+            HtmlTextExtractor.decodeEntities(unwrapped).trim()
+        }
+    }
+
     private fun parseDuckDuckGoLiteHtml(html: String, maxResults: Int): List<SearchResultItem> {
         val items = ArrayList<SearchResultItem>(maxResults)
         val anchorMatches = DDG_ANCHOR_REGEX.findAll(html).toList()
@@ -566,13 +708,53 @@ class WebSearchTool(
         const val DEFAULT_MAX_RESULTS = 4
         const val MAX_ALLOWED_RESULTS = 8
         const val TIMEOUT_SECONDS = 12L
+        const val FREE_FALLBACK_TIMEOUT_SECONDS = 8L
         const val MAX_RESPONSE_BYTES = 512 * 1024
         private const val ERROR_PREVIEW_MAX_BYTES = 4_096L
 
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private const val BROWSER_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 13; WearOS) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+        private const val DESKTOP_BROWSER_USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
         private const val WIKI_USER_AGENT = "WristMind/1.0 (Smartwatch AI Assistant)"
+
+        private val BLOCKED_SO360_HOSTS = setOf(
+            "image.so.com",
+            "video.so.com",
+            "tv.360kan.com",
+            "ai.so.com"
+        )
+        private val SO360_LI_REGEX = Regex(
+            """<li\b[^>]*class\s*=\s*["'][^"']*res-list[^"']*["'][^>]*>""",
+            RegexOption.IGNORE_CASE
+        )
+        private val SO360_H3_REGEX = Regex(
+            """<h3\b[^>]*>([\s\S]*?)</h3>""",
+            RegexOption.IGNORE_CASE
+        )
+        private val SO360_ANCHOR_REGEX = Regex(
+            """<a\b[^>]*href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>([\s\S]*?)</a>""",
+            RegexOption.IGNORE_CASE
+        )
+        private val SO360_MDURL_REGEX = Regex(
+            """\bdata-mdurl\s*=\s*(?:"([^"]*)"|'([^']*)')""",
+            RegexOption.IGNORE_CASE
+        )
+        private val SO360_NOISE_TAG_REGEX = Regex(
+            """<(script|style)\b[\s\S]*?</\1>""",
+            RegexOption.IGNORE_CASE
+        )
+        private val SO360_SNIPPET_REGEX = Regex(
+            """<(p|div|span)\b[^>]*class\s*=\s*["'][^"']*(?:res-desc|res-list-summary|g-ellipsis|summary)[^"']*["'][^>]*>([\s\S]*?)</\1>""",
+            RegexOption.IGNORE_CASE
+        )
+
+        private val RSS_ITEM_REGEX = Regex("""<item\b[^>]*>([\s\S]*?)</item>""", RegexOption.IGNORE_CASE)
+        private val RSS_TITLE_REGEX = Regex("""<title\b[^>]*>([\s\S]*?)</title>""", RegexOption.IGNORE_CASE)
+        private val RSS_LINK_REGEX = Regex("""<link\b[^>]*>([\s\S]*?)</link>""", RegexOption.IGNORE_CASE)
+        private val RSS_DESCRIPTION_REGEX = Regex("""<description\b[^>]*>([\s\S]*?)</description>""", RegexOption.IGNORE_CASE)
+        private val CDATA_REGEX = Regex("""^<!\[CDATA\[([\s\S]*?)\]\]>$""")
 
         private val DDG_ANCHOR_REGEX = Regex(
             """<a\b([^>]*)>([\s\S]*?)</a>""",
