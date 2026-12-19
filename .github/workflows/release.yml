@@ -1,0 +1,218 @@
+name: Test & Release
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  TZ: Asia/Shanghai
+
+jobs:
+  test:
+    name: Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run unit tests
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest --console=plain
+
+      - name: Upload test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-results
+          path: app/build/test-results/testDebugUnitTest
+          if-no-files-found: ignore
+
+  release:
+    name: Build & Publish Release
+    needs: test
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare release signing
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import base64
+          import os
+          import re
+
+          b64 = os.environ.get("KEYSTORE_BASE64", "")
+          store_pw = os.environ.get("KEYSTORE_PASSWORD", "")
+          alias = os.environ.get("KEY_ALIAS", "")
+          key_pw = os.environ.get("KEY_PASSWORD", "")
+          output_path = os.environ["GITHUB_OUTPUT"]
+
+          if all([b64.strip(), store_pw, alias, key_pw]):
+              cleaned = re.sub(r"\s+", "", b64)
+              with open("wristmind-release.jks", "wb") as f:
+                  f.write(base64.b64decode(cleaned))
+
+              def escape_prop(val: str) -> str:
+                  val = val.replace("\\", "\\\\")
+                  val = val.replace("\r", "\\r").replace("\n", "\\n")
+                  return val
+
+              with open("keystore.properties", "w", encoding="utf-8") as f:
+                  f.write("storeFile=wristmind-release.jks\n")
+                  f.write(f"storePassword={escape_prop(store_pw)}\n")
+                  f.write(f"keyAlias={escape_prop(alias)}\n")
+                  f.write(f"keyPassword={escape_prop(key_pw)}\n")
+
+              os.chmod("wristmind-release.jks", 0o600)
+              os.chmod("keystore.properties", 0o600)
+              with open(output_path, "a", encoding="utf-8") as out:
+                  out.write("signed=true\n")
+          else:
+              print("::warning::Release signing secrets are not configured; building unsigned APK.")
+              with open(output_path, "a", encoding="utf-8") as out:
+                  out.write("signed=false\n")
+          PY
+
+      - name: Build Release APK
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --console=plain
+
+      - name: Clean up signing material
+        if: always()
+        run: rm -f wristmind-release.jks keystore.properties
+
+      - name: Prepare release assets & verify signature
+        id: meta
+        env:
+          SIGNED: ${{ steps.signing.outputs.signed }}
+        run: |
+          set -euo pipefail
+
+          META_JSON="app/build/outputs/apk/release/output-metadata.json"
+          VERSION_NAME="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["elements"][0]["versionName"])' "$META_JSON")"
+          VERSION_CODE="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["elements"][0]["versionCode"])' "$META_JSON")"
+          OUTPUT_FILE="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["elements"][0]["outputFile"])' "$META_JSON")"
+
+          SRC_APK="app/build/outputs/apk/release/${OUTPUT_FILE}"
+          if [[ ! -f "$SRC_APK" ]]; then
+            echo "Expected APK not found: $SRC_APK" >&2
+            exit 1
+          fi
+
+          mkdir -p release-assets
+          if [[ "$SIGNED" == "true" ]]; then
+            if [[ "$OUTPUT_FILE" != "app-release.apk" ]]; then
+              echo "Expected signed app-release.apk, got: $OUTPUT_FILE" >&2
+              exit 1
+            fi
+            BUILD_TOOLS_DIR="$(ls -1 "${ANDROID_HOME}/build-tools" | sort -V | tail -n 1)"
+            APKSIGNER="${ANDROID_HOME}/build-tools/${BUILD_TOOLS_DIR}/apksigner"
+            "$APKSIGNER" verify --verbose "$SRC_APK"
+            APK_NAME="WristMind-${VERSION_NAME}.apk"
+          else
+            APK_NAME="WristMind-${VERSION_NAME}-unsigned.apk"
+          fi
+
+          APK_PATH="release-assets/${APK_NAME}"
+          SHA_NAME="${APK_NAME}.sha256"
+          SHA_PATH="release-assets/${SHA_NAME}"
+          cp "$SRC_APK" "$APK_PATH"
+          (cd release-assets && sha256sum "$APK_NAME" > "$SHA_NAME")
+          SHA256="$(awk '{print $1}' "$SHA_PATH")"
+
+          TAG="v${VERSION_NAME}"
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null || \
+             [[ -n "$(git ls-remote --tags origin "refs/tags/${TAG}")" ]]; then
+            TAG="${TAG}-${GITHUB_SHA:0:7}"
+          fi
+
+          {
+            echo "version_name=${VERSION_NAME}"
+            echo "version_code=${VERSION_CODE}"
+            echo "tag=${TAG}"
+            echo "apk_name=${APK_NAME}"
+            echo "apk_path=${APK_PATH}"
+            echo "sha_path=${SHA_PATH}"
+            echo "sha256=${SHA256}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WristMind-${{ steps.meta.outputs.version_name }}
+          path: release-assets/*
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          APK_NAME: ${{ steps.meta.outputs.apk_name }}
+          APK_PATH: ${{ steps.meta.outputs.apk_path }}
+          SHA_PATH: ${{ steps.meta.outputs.sha_path }}
+          SHA256: ${{ steps.meta.outputs.sha256 }}
+          SIGNED: ${{ steps.signing.outputs.signed }}
+        run: |
+          set -euo pipefail
+          if [[ "$SIGNED" == "true" ]]; then
+            SIGN_STATUS="Signed (release keystore verified with apksigner)"
+          else
+            SIGN_STATUS="Unsigned (configure signing secrets to enable signing)"
+          fi
+
+          NOTES="$(printf '%s\n' \
+            "- **Version**: \`${VERSION_NAME}\` (\`versionCode: ${VERSION_CODE}\`)" \
+            "- **APK**: \`${APK_NAME}\`" \
+            "- **Signature**: ${SIGN_STATUS}" \
+            "- **SHA-256**: \`${SHA256}\`" \
+            "- **微思应用商店**: https://apk.wysteam.cn/app/?id=3143")"
+
+          gh release create "$TAG" "$APK_PATH" "$SHA_PATH" \
+            --title "WristMind ${VERSION_NAME}" \
+            --target "${GITHUB_SHA}" \
+            --latest \
+            --notes "$NOTES" \
+            --generate-notes
