@@ -19,3 +19,6 @@
 -keep class * extends androidx.room.RoomDatabase
 -keep @androidx.room.Entity class *
 -dontwarn androidx.room.paging.**
+
+# Wear OS Tile service
+-keep class com.wristmind.app.tile.** { *; }

@@ -77,4 +77,7 @@
     <string name="lan_pin_label">PIN</string>
     <string name="lan_tap_zoom">点二维码放大</string>
     <string name="lan_tap_shrink">点此缩小</string>
+
+    <string name="tile_label">WristMind 快捷入口</string>
+    <string name="tile_description">一键提问、写语文/英语作文或继续上次对话</string>
 </resources>

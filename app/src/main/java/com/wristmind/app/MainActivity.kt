@@ -1,10 +1,12 @@
 package com.wristmind.app
 
+import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -12,6 +14,8 @@ import androidx.wear.compose.material3.AppScaffold
 import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
+import com.wristmind.app.data.config.PromptPreset
+import com.wristmind.app.tile.WristMindTileService
 import com.wristmind.app.ui.MainViewModel
 import com.wristmind.app.ui.screens.ChatScreen
 import com.wristmind.app.ui.screens.ComposeInputScreen
@@ -21,6 +25,7 @@ import com.wristmind.app.ui.screens.ReaderScreen
 import com.wristmind.app.ui.screens.SettingsScreen
 import com.wristmind.app.ui.theme.WristMindColors
 import com.wristmind.app.ui.theme.WristMindTheme
+import kotlinx.coroutines.flow.MutableStateFlow
 
 object Routes {
     const val CHAT = "chat"
@@ -38,6 +43,7 @@ object Routes {
 class MainActivity : ComponentActivity() {
 
     private lateinit var mainViewModel: MainViewModel
+    private val pendingTileAction = MutableStateFlow<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -47,10 +53,12 @@ class MainActivity : ComponentActivity() {
             this,
             MainViewModel.provideFactory(app)
         )[MainViewModel::class.java]
+        consumeTileIntent(intent)
 
         setContent {
             val config by mainViewModel.configFlow.collectAsStateWithLifecycle()
             val keepScreenOn by mainViewModel.keepScreenOn.collectAsStateWithLifecycle()
+            val tileAction by pendingTileAction.collectAsStateWithLifecycle()
 
             DisposableEffect(keepScreenOn) {
                 if (keepScreenOn) {
@@ -80,6 +88,49 @@ class MainActivity : ComponentActivity() {
                             }
                         } else {
                             navController.popBackStack(Routes.CHAT, inclusive = false)
+                        }
+                    }
+
+                    LaunchedEffect(tileAction) {
+                        val action = tileAction ?: return@LaunchedEffect
+                        pendingTileAction.value = null
+                        when (action) {
+                            WristMindTileService.ACTION_ASK -> startNewChatAndOpenInput()
+                            WristMindTileService.ACTION_ZH_ESSAY -> {
+                                mainViewModel.setPromptPreset(PromptPreset.CHINESE_ESSAY)
+                                mainViewModel.newConversation()
+                                val prefill = mainViewModel.configFlow.value.quickPrompts
+                                    .firstOrNull { it.id == "zh_essay" }?.prompt
+                                    ?: "请写一篇约850字的语文议论文，观点与结构清晰、合理分段，输出终稿前先调用 count_text 核对字数。题目/材料："
+                                mainViewModel.prepareComposeDraft(prefillText = prefill, bannerLabel = "语文议论文 · 850字")
+                                if (mainViewModel.activeModel.value != null) {
+                                    navController.navigate(Routes.INPUT) {
+                                        popUpTo(Routes.CHAT) { inclusive = false }
+                                        launchSingleTop = true
+                                    }
+                                } else {
+                                    navController.popBackStack(Routes.CHAT, inclusive = false)
+                                }
+                            }
+                            WristMindTileService.ACTION_EN_ESSAY -> {
+                                mainViewModel.setPromptPreset(PromptPreset.ENGLISH_ESSAY)
+                                mainViewModel.newConversation()
+                                val prefill = mainViewModel.configFlow.value.quickPrompts
+                                    .firstOrNull { it.id == "en_essay" }?.prompt
+                                    ?: "请写一篇约180词的英语作文，结构清晰、合理分段，输出终稿前先调用 count_text 核对词数。题目/要求："
+                                mainViewModel.prepareComposeDraft(prefillText = prefill, bannerLabel = "英语作文 · 180词")
+                                if (mainViewModel.activeModel.value != null) {
+                                    navController.navigate(Routes.INPUT) {
+                                        popUpTo(Routes.CHAT) { inclusive = false }
+                                        launchSingleTop = true
+                                    }
+                                } else {
+                                    navController.popBackStack(Routes.CHAT, inclusive = false)
+                                }
+                            }
+                            WristMindTileService.ACTION_RESUME -> {
+                                navController.popBackStack(Routes.CHAT, inclusive = false)
+                            }
                         }
                     }
                     SwipeDismissableNavHost(
@@ -151,6 +202,18 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeTileIntent(intent)
+    }
+
+    private fun consumeTileIntent(intent: Intent?) {
+        val action = intent?.getStringExtra(WristMindTileService.EXTRA_TILE_ACTION) ?: return
+        pendingTileAction.value = action
+        intent.removeExtra(WristMindTileService.EXTRA_TILE_ACTION)
     }
 
     override fun onStop() {
