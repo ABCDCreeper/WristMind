@@ -145,4 +145,32 @@ class MarkdownParserTest {
             )
         )
     }
+
+    @Test
+    fun prettifiesChemistryGeometrySubscriptsAndPreservesSnakeCase() {
+        assertEquals(
+            "H₂O, Ca(OH)₂, 2H₂ + O₂ → 2H₂O",
+            IncrementalMarkdownParser.prettifyMath(
+                "H_2O, Ca(OH)_2, \\ce{2H_2 + O_2 \\to 2H_2O}"
+            )
+        )
+        assertEquals(
+            "N₂ + 3H₂ ⇌ 2NH₃ ↑ ↓ mol/L",
+            IncrementalMarkdownParser.prettifyMath(
+                "N_2 + 3H_2 \\rightleftharpoons 2NH_3 \\uparrow \\downarrow \\text{mol/L}"
+            )
+        )
+        assertEquals(
+            "∵ △ ABC ≅ △ DEF, ∠ A = 90°, AB ⊥ CD, AB ∥ EF",
+            IncrementalMarkdownParser.prettifyMath(
+                "\\because \\triangle ABC \\cong \\triangle DEF, \\angle A = 90^\\circ, AB \\perp CD, AB \\parallel EF"
+            )
+        )
+        assertEquals(
+            "aₙ₊₁ = ((1)/(2)), my_var_1, snake_case_name",
+            IncrementalMarkdownParser.prettifyMath(
+                "a_{n+1} = \\left(\\frac{1}{2}\\right), my_var_1, snake_case_name"
+            )
+        )
+    }
 }

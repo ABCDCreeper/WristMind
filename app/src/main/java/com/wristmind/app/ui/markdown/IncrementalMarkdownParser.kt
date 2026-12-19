@@ -15,18 +15,40 @@ object IncrementalMarkdownParser {
     private val bracketMathRegex = Regex("""\\\[([\s\S]*?)\\\]""")
     private val bracedSupRegex = Regex("""\^\{([0-9+\-n]+)\}""")
     private val bareSupRegex = Regex("""\^([0-9]+)(?![a-zA-Z0-9])""")
+    private val bracedSubRegex = Regex("""_\{([0-9aehijklmnoprstuvx+\-]+)\}""")
+    private val bareSubRegex = Regex("""(?<![a-z]{2})_([0-9]+)(?![0-9_])""")
+    private val invisibleDelimRegex = Regex("""\\(?:left|right)\.""")
+    private val leftRightRegex = Regex("""\\(?:left|right)(?=\s*[()\[\]|{}⟨⟩])""")
+    private val degreeSupRegex = Regex("""\^\{?\\(?:circ|degree)\}?""")
+
+    private val unwrapLatexCommands = listOf(
+        "\\text{",
+        "\\mathrm{",
+        "\\mathbf{",
+        "\\mathit{",
+        "\\ce{"
+    )
 
     private val latexSymbolRules: List<Pair<Regex, String>> = listOf(
+        "\\rightleftharpoons" to "⇌",
         "\\Leftrightarrow" to "⇔",
         "\\Rightarrow" to "⇒",
         "\\rightarrow" to "→",
         "\\leftarrow" to "←",
+        "\\downarrow" to "↓",
+        "\\therefore" to "∴",
         "\\subseteq" to "⊆",
+        "\\triangle" to "△",
+        "\\parallel" to "∥",
+        "\\because" to "∵",
         "\\partial" to "∂",
+        "\\uparrow" to "↑",
         "\\approx" to "≈",
+        "\\degree" to "°",
         "\\forall" to "∀",
         "\\exists" to "∃",
         "\\lambda" to "λ",
+        "\\propto" to "∝",
         "\\subset" to "⊂",
         "\\notin" to "∉",
         "\\equiv" to "≡",
@@ -42,10 +64,13 @@ object IncrementalMarkdownParser {
         "\\Sigma" to "Σ",
         "\\Omega" to "Ω",
         "\\nabla" to "∇",
+        "\\angle" to "∠",
         "\\cdot" to "·",
         "\\beta" to "β",
         "\\prod" to "∏",
         "\\circ" to "°",
+        "\\perp" to "⊥",
+        "\\cong" to "≅",
         "\\leq" to "≤",
         "\\geq" to "≥",
         "\\neq" to "≠",
@@ -54,6 +79,7 @@ object IncrementalMarkdownParser {
         "\\int" to "∫",
         "\\cup" to "∪",
         "\\cap" to "∩",
+        "\\sim" to "∼",
         "\\le" to "≤",
         "\\ge" to "≥",
         "\\ne" to "≠",
@@ -66,6 +92,38 @@ object IncrementalMarkdownParser {
     ).map { (cmd, unicode) ->
         Regex("""${Regex.escape(cmd)}(?![a-zA-Z])""") to unicode
     }
+
+    private val subscriptMap = mapOf(
+        '0' to '₀',
+        '1' to '₁',
+        '2' to '₂',
+        '3' to '₃',
+        '4' to '₄',
+        '5' to '₅',
+        '6' to '₆',
+        '7' to '₇',
+        '8' to '₈',
+        '9' to '₉',
+        '+' to '₊',
+        '-' to '₋',
+        'a' to 'ₐ',
+        'e' to 'ₑ',
+        'h' to 'ₕ',
+        'i' to 'ᵢ',
+        'j' to 'ⱼ',
+        'k' to 'ₖ',
+        'l' to 'ₗ',
+        'm' to 'ₘ',
+        'n' to 'ₙ',
+        'o' to 'ₒ',
+        'p' to 'ₚ',
+        'r' to 'ᵣ',
+        's' to 'ₛ',
+        't' to 'ₜ',
+        'u' to 'ᵤ',
+        'v' to 'ᵥ',
+        'x' to 'ₓ'
+    )
 
     private val superscriptMap = mapOf(
         '0' to '⁰',
@@ -204,12 +262,15 @@ object IncrementalMarkdownParser {
 
     fun prettifyMath(text: String): String {
         if (text.isEmpty()) return text
-        if (!text.contains('\\') && !text.contains('^') && !text.contains('$')) {
+        if (!text.contains('\\') && !text.contains('^') && !text.contains('$') && !text.contains('_')) {
             return text
         }
 
         var result = stripMathDelimiters(text)
         result = expandStructuredLatex(result)
+        result = invisibleDelimRegex.replace(result, "")
+        result = leftRightRegex.replace(result, "")
+        result = degreeSupRegex.replace(result, "°")
 
         for ((regex, unicode) in latexSymbolRules) {
             result = regex.replace(result, unicode)
@@ -220,6 +281,12 @@ object IncrementalMarkdownParser {
         }
         result = bareSupRegex.replace(result) { match ->
             toSuperscript(match.groupValues[1])
+        }
+        result = bracedSubRegex.replace(result) { match ->
+            toSubscript(match.groupValues[1])
+        }
+        result = bareSubRegex.replace(result) { match ->
+            toSubscript(match.groupValues[1])
         }
         return result
     }
@@ -289,6 +356,16 @@ object IncrementalMarkdownParser {
                     i++
                 }
                 else -> {
+                    val unwrapCmd = unwrapLatexCommands.firstOrNull { input.startsWith(it, i) }
+                    if (unwrapCmd != null) {
+                        val openIdx = i + unwrapCmd.length - 1
+                        val closeIdx = findMatchingBrace(input, openIdx)
+                        if (closeIdx != -1) {
+                            sb.append(input.substring(openIdx + 1, closeIdx))
+                            i = closeIdx + 1
+                            continue
+                        }
+                    }
                     sb.append(input[i])
                     i++
                 }
@@ -316,6 +393,14 @@ object IncrementalMarkdownParser {
         val sb = StringBuilder(raw.length)
         for (ch in raw) {
             sb.append(superscriptMap[ch] ?: return "^$raw")
+        }
+        return sb.toString()
+    }
+
+    private fun toSubscript(raw: String): String {
+        val sb = StringBuilder(raw.length)
+        for (ch in raw) {
+            sb.append(subscriptMap[ch] ?: return "_$raw")
         }
         return sb.toString()
     }
