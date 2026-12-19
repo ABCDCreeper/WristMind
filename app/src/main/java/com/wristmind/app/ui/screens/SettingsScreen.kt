@@ -168,6 +168,16 @@ fun SettingsScreen(
             )
         }
 
+        item(key = "tool_count_text") {
+            SettingsSwitchItem(
+                title = stringResource(R.string.tool_count_text),
+                checked = config.toolToggles.countText,
+                onCheckedChange = { enabled ->
+                    viewModel.updateToolToggles { it.copy(countText = enabled) }
+                }
+            )
+        }
+
         item(key = "tool_fetch_webpage") {
             SettingsSwitchItem(
                 title = stringResource(R.string.tool_fetch_webpage),

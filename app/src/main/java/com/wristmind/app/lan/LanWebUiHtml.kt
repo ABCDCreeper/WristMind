@@ -394,6 +394,7 @@ textarea {
           <label class="check-row"><input type="checkbox" id="tool-web-search"> 联网搜索 (web_search)</label>
           <label class="check-row"><input type="checkbox" id="tool-fetch-webpage"> 网页正文抓取 (fetch_webpage)</label>
           <label class="check-row"><input type="checkbox" id="tool-calculate"> 本地精确计算 (calculate)</label>
+          <label class="check-row"><input type="checkbox" id="tool-count-text"> 统计字数/词数 (count_text)</label>
           <label class="check-row"><input type="checkbox" id="tool-current-time"> 获取当前时间 (get_current_time)</label>
         </div>
       </div>
@@ -1055,6 +1056,7 @@ textarea {
     byId("tool-web-search").checked = tt.webSearch !== false;
     byId("tool-fetch-webpage").checked = tt.fetchWebpage !== false;
     byId("tool-calculate").checked = tt.calculate !== false;
+    byId("tool-count-text").checked = tt.countText !== false;
     byId("tool-current-time").checked = tt.getCurrentTime !== false;
 
     var sc = configState.searchConfig || {};
@@ -1087,6 +1089,7 @@ textarea {
     configState.toolToggles = {
       webSearch: byId("tool-web-search").checked,
       calculate: byId("tool-calculate").checked,
+      countText: byId("tool-count-text").checked,
       fetchWebpage: byId("tool-fetch-webpage").checked,
       getCurrentTime: byId("tool-current-time").checked
     };

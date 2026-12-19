@@ -49,6 +49,7 @@ import com.wristmind.app.R
 import com.wristmind.app.agent.ToolCallStatus
 import com.wristmind.app.agent.ToolCallTrace
 import com.wristmind.app.agent.tools.CalculateTool
+import com.wristmind.app.agent.tools.CountTextTool
 import com.wristmind.app.agent.tools.FetchWebpageTool
 import com.wristmind.app.agent.tools.TimeTool
 import com.wristmind.app.agent.tools.WebSearchTool
@@ -58,6 +59,7 @@ import com.wristmind.app.ui.theme.LocalWristMindFontScale
 import com.wristmind.app.ui.theme.WristMindColors
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -296,6 +298,7 @@ private fun ToolGlyph(toolName: String, tint: Color) {
     when (toolName) {
         WebSearchTool.TOOL_NAME -> SearchIcon(size = 12.dp, tint = tint)
         CalculateTool.TOOL_NAME -> CalcIcon(size = 12.dp, tint = tint)
+        CountTextTool.TOOL_NAME -> PenIcon(size = 12.dp, tint = tint)
         FetchWebpageTool.TOOL_NAME -> GlobeIcon(size = 12.dp, tint = tint)
         TimeTool.TOOL_NAME -> ClockIcon(size = 12.dp, tint = tint)
         else -> SparkleIcon(size = 12.dp, tint = tint)
@@ -534,6 +537,7 @@ fun InlineBannerCard(
 private fun toolDisplayLabel(toolName: String): String = when (toolName) {
     WebSearchTool.TOOL_NAME -> stringResource(R.string.tool_web_search)
     CalculateTool.TOOL_NAME -> stringResource(R.string.tool_calculate)
+    CountTextTool.TOOL_NAME -> stringResource(R.string.tool_count_text)
     FetchWebpageTool.TOOL_NAME -> stringResource(R.string.tool_fetch_webpage)
     TimeTool.TOOL_NAME -> stringResource(R.string.tool_get_time)
     else -> toolName
@@ -547,6 +551,20 @@ private fun extractArgumentSummary(toolName: String, rawArguments: String): Stri
     val parsedObj = runCatching {
         compactArgsJson.parseToJsonElement(trimmed) as? JsonObject
     }.getOrNull()
+
+    if (parsedObj != null && toolName == CountTextTool.TOOL_NAME) {
+        val modeLabel = when ((parsedObj["mode"] as? JsonPrimitive)?.contentOrNull?.trim()?.lowercase()) {
+            "chinese" -> "中文"
+            "english" -> "英文"
+            else -> ""
+        }
+        val targetLabel = (parsedObj["target"] as? JsonPrimitive)?.contentOrNull?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { "目标$it" }
+            ?: ""
+        val parts = listOf(modeLabel, targetLabel).filter { it.isNotEmpty() }
+        return if (parts.isNotEmpty()) parts.joinToString(" · ") else "统计正文"
+    }
 
     if (parsedObj != null) {
         val preferredKeys = listOf("query", "expression", "url", "q", "expr")

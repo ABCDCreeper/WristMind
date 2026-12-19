@@ -529,29 +529,35 @@ class ToolsTest {
         )
 
         val allEnabled = registry.openAiToolsJson(ToolToggles())
-        assertEquals(4, allEnabled.size)
+        assertEquals(5, allEnabled.size)
 
         val withoutWebSearch = registry.openAiToolsJson(ToolToggles(webSearch = false))
         val enabledNames = withoutWebSearch.map {
             it.jsonObject["function"]!!.jsonObject["name"]!!.jsonPrimitive.content
         }
-        assertEquals(listOf("calculate", "fetch_webpage", "get_current_time"), enabledNames)
+        assertEquals(listOf("calculate", "count_text", "fetch_webpage", "get_current_time"), enabledNames)
         assertFalse(enabledNames.contains("web_search"))
 
         val allDisabled = registry.openAiToolsJson(
             ToolToggles(
                 webSearch = false,
                 calculate = false,
+                countText = false,
                 fetchWebpage = false,
                 getCurrentTime = false
             )
         )
         assertEquals(0, allDisabled.size)
 
-        // Dispatch calculation and time through ToolRegistry
+        // Dispatch calculation, text count, and time through ToolRegistry
         val calcRes = registry.execute("calculate", """{"expression":"0.1 + 0.2"}""")
         assertFalse(calcRes.isError)
         assertEquals("0.3", calcRes.output)
+
+        val countRes = registry.execute("count_text", """{"text":"一二三，四五！","mode":"chinese"}""")
+        assertFalse(countRes.isError)
+        val countJson = json.parseToJsonElement(countRes.output).jsonObject
+        assertEquals(7, countJson["count"]!!.jsonPrimitive.content.toInt())
 
         val badJsonRes = registry.execute("calculate", """{not json""")
         assertTrue(badJsonRes.isError)
@@ -768,5 +774,75 @@ class ToolsTest {
         val bytes = body.readBoundedBytes(cap)
         assertEquals(FetchWebpageTool.MAX_BODY_BYTES, bytes.size)
         assertFalse("Must not read beyond $cap bytes", probedPastCap)
+    }
+
+    @Test
+    fun countTextTool_countsChineseEssayCharsParagraphsAndTargetStatus() = runBlocking {
+        val tool = CountTextTool()
+        val p1 = "知行合一，方能致远。"
+        val p2 = "青年当以笃行回应时代。\n\n唯有实干，可破万难。"
+        val draft = "$p1\n$p2"
+
+        val underRes = tool.execute(buildJsonObject {
+            put("text", draft)
+            put("mode", "chinese")
+            put("target", 850)
+        })
+        assertFalse(underRes.isError)
+        val underJson = json.parseToJsonElement(underRes.output).jsonObject
+        assertEquals("chinese", underJson["mode"]!!.jsonPrimitive.content)
+        assertEquals(31, underJson["count"]!!.jsonPrimitive.content.toInt())
+        assertEquals(31, underJson["non_whitespace_chars"]!!.jsonPrimitive.content.toInt())
+        assertEquals(26, underJson["cjk_chars"]!!.jsonPrimitive.content.toInt())
+        assertEquals(3, underJson["paragraphs"]!!.jsonPrimitive.content.toInt())
+        assertEquals(listOf(10, 11, 10), underJson["paragraph_counts"]!!.jsonArray.map { it.jsonPrimitive.content.toInt() })
+        assertEquals("under", underJson["status"]!!.jsonPrimitive.content)
+        assertEquals(850, underJson["target"]!!.jsonPrimitive.content.toInt())
+        assertEquals(30, underJson["tolerance"]!!.jsonPrimitive.content.toInt())
+
+        val exactEssay = "论。".repeat(425) // 850 chars
+        val onTargetRes = tool.execute(buildJsonObject {
+            put("text", exactEssay)
+            put("mode", "chinese")
+            put("target", 850)
+        })
+        val onTargetJson = json.parseToJsonElement(onTargetRes.output).jsonObject
+        assertEquals("on_target", onTargetJson["status"]!!.jsonPrimitive.content)
+        assertEquals(0, onTargetJson["delta"]!!.jsonPrimitive.content.toInt())
+
+        val longEssay = "文。".repeat(450) // 900 chars > 850 + 30
+        val overRes = tool.execute(buildJsonObject {
+            put("text", longEssay)
+            put("mode", "chinese")
+            put("target", 850)
+        })
+        val overJson = json.parseToJsonElement(overRes.output).jsonObject
+        assertEquals("over", overJson["status"]!!.jsonPrimitive.content)
+        assertEquals(50, overJson["delta"]!!.jsonPrimitive.content.toInt())
+    }
+
+    @Test
+    fun countTextTool_countsEnglishEssayWordsWithContractionsAndAutoMode() = runBlocking {
+        val tool = CountTextTool()
+        val p1 = "We don't give up easily in a well-known crisis."
+        val p2 = "In 2026, students should build clear structure across three paragraphs."
+        val essay = "$p1\n\n$p2"
+
+        val result = tool.execute(buildJsonObject {
+            put("text", essay)
+            put("target", "180")
+        })
+        assertFalse(result.isError)
+        val obj = json.parseToJsonElement(result.output).jsonObject
+        assertEquals("english", obj["mode"]!!.jsonPrimitive.content)
+        assertEquals(19, obj["count"]!!.jsonPrimitive.content.toInt())
+        assertEquals(19, obj["english_words"]!!.jsonPrimitive.content.toInt())
+        assertEquals(2, obj["paragraphs"]!!.jsonPrimitive.content.toInt())
+        assertEquals(listOf(9, 10), obj["paragraph_counts"]!!.jsonArray.map { it.jsonPrimitive.content.toInt() })
+        assertEquals("under", obj["status"]!!.jsonPrimitive.content)
+        assertEquals(15, obj["tolerance"]!!.jsonPrimitive.content.toInt())
+
+        val blankRes = tool.execute(buildJsonObject { put("text", "   ") })
+        assertTrue(blankRes.isError)
     }
 }

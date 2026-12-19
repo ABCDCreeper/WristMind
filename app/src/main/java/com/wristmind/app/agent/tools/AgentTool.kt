@@ -101,6 +101,7 @@ class ToolRegistry(
     private fun isToolEnabled(name: String, toggles: ToolToggles): Boolean = when (name) {
         WebSearchTool.TOOL_NAME -> toggles.webSearch
         CalculateTool.TOOL_NAME -> toggles.calculate
+        CountTextTool.TOOL_NAME -> toggles.countText
         FetchWebpageTool.TOOL_NAME -> toggles.fetchWebpage
         TimeTool.TOOL_NAME -> toggles.getCurrentTime
         else -> true
@@ -117,6 +118,7 @@ class ToolRegistry(
                     searchConfigProvider = searchConfigProvider
                 ),
                 CalculateTool(),
+                CountTextTool(),
                 FetchWebpageTool(clientProvider = clientProvider),
                 TimeTool()
             )

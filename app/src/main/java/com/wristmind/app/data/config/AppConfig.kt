@@ -23,6 +23,7 @@ enum class FontScaleOption {
 data class ToolToggles(
     val webSearch: Boolean = true,
     val calculate: Boolean = true,
+    val countText: Boolean = true,
     val fetchWebpage: Boolean = true,
     val getCurrentTime: Boolean = true
 )

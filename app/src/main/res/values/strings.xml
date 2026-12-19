@@ -38,6 +38,7 @@
 
     <string name="tool_web_search">搜索</string>
     <string name="tool_calculate">计算</string>
+    <string name="tool_count_text">字数</string>
     <string name="tool_fetch_webpage">读网页</string>
     <string name="tool_get_time">时间</string>
 
