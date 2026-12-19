@@ -568,6 +568,97 @@ class MainViewModelTest {
         assertEquals(2, vm.conversations.value.size)
     }
 
+    @Test
+    fun retryFromMessage_createsSiblingAssistantBranchAndAllowsSwitching() = runBlocking {
+        configureModel()
+        val vm = createViewModel()
+        server.enqueue(sseBody("""{"choices":[{"delta":{"content":"第一版作文"},"finish_reason":"stop"}]}"""))
+        server.enqueue(sseBody("""{"choices":[{"delta":{"content":"第二版作文"},"finish_reason":"stop"}]}"""))
+
+        vm.sendMessage("写一篇议论文")
+        waitUntil {
+            !vm.isGenerating.value &&
+                vm.persistedMessages.value.any { it.content == "第一版作文" }
+        }
+        val firstAssistant = vm.persistedMessages.value.last { it.role == ContextWindowBuilder.ROLE_ASSISTANT }
+
+        vm.retryFromMessage(firstAssistant.id)
+        waitUntil {
+            !vm.isGenerating.value &&
+                vm.persistedMessages.value.any { it.content == "第二版作文" }
+        }
+        val secondAssistant = vm.persistedMessages.value.last { it.role == ContextWindowBuilder.ROLE_ASSISTANT }
+        assertTrue(firstAssistant.id != secondAssistant.id)
+        assertEquals(1, vm.persistedMessages.value.count { it.role == ContextWindowBuilder.ROLE_USER })
+        assertEquals(2, vm.activeBranchMap.value[secondAssistant.id]?.count)
+        assertEquals(1, vm.activeBranchMap.value[secondAssistant.id]?.index)
+
+        // Switch back to version 1
+        val branchInfo = vm.activeBranchMap.value[secondAssistant.id]!!
+        vm.switchBranch(branchInfo.branchNodeId, -1)
+        waitUntil {
+            vm.persistedMessages.value.any { it.content == "第一版作文" }
+        }
+        assertFalse(vm.persistedMessages.value.any { it.content == "第二版作文" })
+    }
+
+    @Test
+    fun branchFromIntermediateAssistant_preservesOldBranchAndSwitchesCleanly() = runBlocking {
+        configureModel()
+        val vm = createViewModel()
+        server.enqueue(sseBody("""{"choices":[{"delta":{"content":"A1"},"finish_reason":"stop"}]}"""))
+        server.enqueue(sseBody("""{"choices":[{"delta":{"content":"A2-old"},"finish_reason":"stop"}]}"""))
+        server.enqueue(sseBody("""{"choices":[{"delta":{"content":"A2-new"},"finish_reason":"stop"}]}"""))
+
+        vm.sendMessage("Q1")
+        waitUntil { !vm.isGenerating.value && vm.persistedMessages.value.any { it.content == "A1" } }
+        val a1 = vm.persistedMessages.value.last { it.content == "A1" }
+
+        vm.sendMessage("Q2-old")
+        waitUntil { !vm.isGenerating.value && vm.persistedMessages.value.any { it.content == "A2-old" } }
+
+        vm.prepareBranchFromAssistant(a1.id, turnNumber = 1)
+        vm.sendMessage("Q2-new")
+        waitUntil { !vm.isGenerating.value && vm.persistedMessages.value.any { it.content == "A2-new" } }
+        assertEquals(listOf("Q1", "A1", "Q2-new", "A2-new"), vm.persistedMessages.value.map { it.content })
+
+        val q2New = vm.persistedMessages.value.first { it.content == "Q2-new" }
+        val branch = vm.activeBranchMap.value[q2New.id]!!
+        assertEquals(2, branch.count)
+        assertEquals(1, branch.index)
+
+        vm.switchBranch(branch.branchNodeId, -1)
+        waitUntil { vm.persistedMessages.value.any { it.content == "A2-old" } }
+        assertEquals(listOf("Q1", "A1", "Q2-old", "A2-old"), vm.persistedMessages.value.map { it.content })
+    }
+
+    @Test
+    fun editUserMessage_createsSiblingUserBranchWithoutLosingOriginal() = runBlocking {
+        configureModel()
+        val vm = createViewModel()
+        server.enqueue(sseBody("""{"choices":[{"delta":{"content":"原回答"},"finish_reason":"stop"}]}"""))
+        server.enqueue(sseBody("""{"choices":[{"delta":{"content":"改问后回答"},"finish_reason":"stop"}]}"""))
+
+        vm.sendMessage("原提问")
+        waitUntil { !vm.isGenerating.value && vm.persistedMessages.value.any { it.content == "原回答" } }
+        val origUser = vm.persistedMessages.value.first { it.role == ContextWindowBuilder.ROLE_USER }
+
+        vm.prepareEditUserMessage(origUser)
+        assertEquals("原提问", vm.composeDraft.value.prefillText)
+        assertTrue(vm.composeDraft.value.isBranching)
+        assertNull(vm.composeDraft.value.parentMessageId)
+
+        vm.sendMessage("新提问")
+        waitUntil { !vm.isGenerating.value && vm.persistedMessages.value.any { it.content == "改问后回答" } }
+        assertEquals(listOf("新提问", "改问后回答"), vm.persistedMessages.value.map { it.content })
+
+        val newUser = vm.persistedMessages.value.first { it.content == "新提问" }
+        val branch = vm.activeBranchMap.value[newUser.id]!!
+        vm.switchBranch(branch.branchNodeId, -1)
+        waitUntil { vm.persistedMessages.value.any { it.content == "原提问" } }
+        assertEquals(listOf("原提问", "原回答"), vm.persistedMessages.value.map { it.content })
+    }
+
     private class InMemoryChatDao : ChatDao {
         private val conversationsState = MutableStateFlow<List<ConversationEntity>>(emptyList())
         private val messagesState = MutableStateFlow<List<MessageEntity>>(emptyList())
@@ -603,6 +694,16 @@ class MainViewModelTest {
 
         override suspend fun updateMessage(message: MessageEntity) {
             insertMessage(message)
+        }
+
+        override suspend fun updateActiveLeaf(conversationId: String, activeLeafId: String?, updatedAt: Long) {
+            conversationsState.value = conversationsState.value.map { conv ->
+                if (conv.id == conversationId) {
+                    conv.copy(activeLeafId = activeLeafId, updatedAt = updatedAt)
+                } else {
+                    conv
+                }
+            }
         }
 
         override suspend fun deleteConversation(conversationId: String) {

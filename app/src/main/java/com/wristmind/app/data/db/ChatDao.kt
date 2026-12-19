@@ -29,6 +29,9 @@ interface ChatDao {
     @Update
     suspend fun updateMessage(message: MessageEntity)
 
+    @Query("UPDATE conversations SET activeLeafId = :activeLeafId, updatedAt = :updatedAt WHERE id = :conversationId")
+    suspend fun updateActiveLeaf(conversationId: String, activeLeafId: String?, updatedAt: Long)
+
     @Query("DELETE FROM conversations WHERE id = :conversationId")
     suspend fun deleteConversation(conversationId: String)
 

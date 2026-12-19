@@ -69,6 +69,7 @@ class MainActivity : ComponentActivity() {
                 ) {
                     val navController = rememberSwipeDismissableNavController()
                     fun startNewChatAndOpenInput() {
+                        mainViewModel.clearComposeDraft()
                         mainViewModel.newConversation()
                         if (mainViewModel.activeModel.value != null) {
                             navController.navigate(Routes.INPUT) {
@@ -87,6 +88,7 @@ class MainActivity : ComponentActivity() {
                             ChatScreen(
                                 viewModel = mainViewModel,
                                 onNavigateInput = {
+                                    mainViewModel.clearComposeDraft()
                                     navController.navigate(Routes.INPUT) { launchSingleTop = true }
                                 },
                                 onNavigateHistory = {
@@ -98,6 +100,9 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onNavigateLanConfig = {
                                     navController.navigate(Routes.LAN_CONFIG) { launchSingleTop = true }
+                                },
+                                onBranchToInput = {
+                                    navController.navigate(Routes.INPUT) { launchSingleTop = true }
                                 }
                             )
                         }

@@ -11,7 +11,8 @@ data class ConversationEntity(
     val id: String,
     val title: String,
     val createdAt: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
+    val activeLeafId: String? = null
 )
 
 @Entity(
@@ -25,7 +26,8 @@ data class ConversationEntity(
         )
     ],
     indices = [
-        Index(value = ["conversationId", "createdAt"])
+        Index(value = ["conversationId", "createdAt"]),
+        Index(value = ["conversationId", "parentId"])
     ]
 )
 data class MessageEntity(
@@ -39,5 +41,6 @@ data class MessageEntity(
     val toolCallId: String? = null,
     val toolName: String? = null,
     val isPartial: Boolean = false,
-    val createdAt: Long
+    val createdAt: Long,
+    val parentId: String? = null
 )

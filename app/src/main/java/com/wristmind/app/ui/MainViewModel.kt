@@ -9,7 +9,10 @@ import com.wristmind.app.agent.AgentEngine
 import com.wristmind.app.agent.ToolCallStatus
 import com.wristmind.app.agent.ToolCallTrace
 import com.wristmind.app.agent.TurnSnapshot
+import com.wristmind.app.data.chat.ActiveConversationPath
+import com.wristmind.app.data.chat.BranchInfo
 import com.wristmind.app.data.chat.ContextWindowBuilder
+import com.wristmind.app.data.chat.ConversationTree
 import com.wristmind.app.data.config.AppConfig
 import com.wristmind.app.data.config.ConfigRepository
 import com.wristmind.app.data.config.FontScaleOption
@@ -78,6 +81,14 @@ data class StatusBanner(
 )
 
 @Immutable
+data class ComposeDraftContext(
+    val prefillText: String = "",
+    val parentMessageId: String? = null,
+    val isBranching: Boolean = false,
+    val bannerLabel: String? = null
+)
+
+@Immutable
 data class LanConfigUiState(
     val isRunning: Boolean = false,
     val session: LanServerSession? = null,
@@ -136,6 +147,7 @@ private class ActiveTurnTracker(
     val conversationId: String,
     val conversationTitle: String,
     val conversationCreatedAt: Long,
+    val replyParentId: String,
     val persistedFlag: AtomicBoolean = AtomicBoolean(false),
     @Volatile var latestSnapshot: TurnSnapshot = TurnSnapshot(
         content = "",
@@ -188,11 +200,39 @@ class MainViewModel(
     private val _activeConversationId = MutableStateFlow<String?>(null)
     val activeConversationId: StateFlow<String?> = _activeConversationId.asStateFlow()
 
-    val persistedMessages: StateFlow<List<MessageEntity>> = _activeConversationId
+    private val allConversationMessages: StateFlow<List<MessageEntity>> = _activeConversationId
         .flatMapLatest { id ->
             if (id == null) flowOf(emptyList()) else chatDao.observeMessages(id)
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val activeConversationPath: StateFlow<ActiveConversationPath> = combine(
+        allConversationMessages,
+        conversations,
+        _activeConversationId
+    ) { allMessages, convList, convId ->
+        val leafId = if (convId != null) {
+            convList.firstOrNull { it.id == convId }?.activeLeafId
+        } else {
+            null
+        }
+        ConversationTree.resolveActivePath(allMessages, leafId)
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        ActiveConversationPath(emptyList(), emptyMap(), null)
+    )
+
+    val persistedMessages: StateFlow<List<MessageEntity>> = activeConversationPath
+        .map { it.messages }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val activeBranchMap: StateFlow<Map<String, BranchInfo>> = activeConversationPath
+        .map { it.branchInfoByMessageId }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    private val _composeDraft = MutableStateFlow(ComposeDraftContext())
+    val composeDraft: StateFlow<ComposeDraftContext> = _composeDraft.asStateFlow()
 
     private val _liveTurnState = MutableStateFlow<LiveTurnUiState?>(null)
     val liveTurnState: StateFlow<LiveTurnUiState?> = _liveTurnState.asStateFlow()
@@ -275,11 +315,16 @@ class MainViewModel(
             return
         }
 
+        val draft = _composeDraft.value
+        _composeDraft.value = ComposeDraftContext()
         hasInitializedConversationSelection = true
         _chatBanner.value = null
 
         val previousJob = generationJob
         generationJob = null
+        val requestedBranchParentId = draft.parentMessageId
+        val isBranching = draft.isBranching
+        val snapshotActiveLeafId = activeConversationPath.value.activeLeafId
 
         generationJob = viewModelScope.launch {
             if (previousJob != null && previousJob.isActive) {
@@ -293,15 +338,31 @@ class MainViewModel(
                 _activeConversationId.value = it
             }
 
-            // CRITICAL: Fetch priorHistory BEFORE inserting the new user message,
-            // because AgentEngine.runTurn(..., userMessage = prompt) appends userMessage itself.
-            val priorHistory = withContext(Dispatchers.IO) {
+            val allMessages = withContext(Dispatchers.IO) {
                 chatDao.getMessagesOnce(convId)
+            }
+            val userParentId = if (isBranching && existingConvId != null) {
+                requestedBranchParentId
+            } else {
+                if (existingConvId != null) {
+                    snapshotActiveLeafId ?: ConversationTree.resolveActivePath(allMessages, null).activeLeafId
+                } else {
+                    null
+                }
+            }
+
+            // CRITICAL: Fetch priorHistory along the active branch path BEFORE inserting the new user message,
+            // because AgentEngine.runTurn(..., userMessage = prompt) appends userMessage itself.
+            val priorHistory = if (userParentId == null) {
+                emptyList()
+            } else {
+                ConversationTree.resolveActivePath(allMessages, userParentId).messages
             }
 
             val existingConversation = conversations.value.firstOrNull { it.id == convId }
             val title = existingConversation?.title ?: buildConversationTitle(prompt)
             val createdAt = existingConversation?.createdAt ?: now
+            val userMsgId = UUID.randomUUID().toString()
 
             withContext(Dispatchers.IO) {
                 chatDao.upsertConversation(
@@ -309,119 +370,245 @@ class MainViewModel(
                         id = convId,
                         title = title,
                         createdAt = createdAt,
-                        updatedAt = now
+                        updatedAt = now,
+                        activeLeafId = userMsgId
                     )
                 )
                 chatDao.insertMessage(
                     MessageEntity(
-                        id = UUID.randomUUID().toString(),
+                        id = userMsgId,
                         conversationId = convId,
                         role = ContextWindowBuilder.ROLE_USER,
                         content = prompt,
-                        createdAt = now
+                        createdAt = now,
+                        parentId = userParentId
                     )
                 )
             }
 
-            val currentConfig = configFlow.value
-            val tracker = ActiveTurnTracker(
-                conversationId = convId,
-                conversationTitle = title,
-                conversationCreatedAt = createdAt
+            runGenerationLoop(
+                convId = convId,
+                title = title,
+                createdAt = createdAt,
+                replyParentId = userMsgId,
+                priorHistory = priorHistory,
+                prompt = prompt,
+                resolved = resolved,
+                agentEnabledOverride = agentEnabledOverride
             )
-            activeTracker = tracker
+        }
+    }
 
-            _liveTurnState.value = LiveTurnUiState(
-                conversationId = convId,
-                isGenerating = true,
-                reasoning = "",
-                toolCalls = emptyList(),
-                content = "",
-                contentBlocks = emptyList()
+    fun retryFromMessage(messageId: String) {
+        val convId = _activeConversationId.value ?: return
+        val resolved = configRepository.resolveActiveModel()
+        if (resolved == null) {
+            _chatBanner.value = StatusBanner(
+                message = "请先配置并选择一个模型",
+                isError = true
             )
+            return
+        }
 
-            var lastParsedContent = ""
-            var cachedBlocks: List<RenderBlock> = emptyList()
+        val currentPath = activeConversationPath.value.messages
+        val targetUser = ConversationTree.findNearestUserAncestor(currentPath, messageId) ?: return
+        hasInitializedConversationSelection = true
+        _chatBanner.value = null
 
-            try {
-                agentEngine.runTurn(
-                    model = resolved,
-                    history = priorHistory,
-                    userMessage = prompt,
-                    agentEnabled = agentEnabledOverride ?: currentConfig.agentEnabled,
-                    toolToggles = currentConfig.toolToggles,
-                    proxyConfig = currentConfig.proxyConfig,
-                    maxHistoryMessages = currentConfig.maxHistoryMessages,
-                    maxHistoryChars = currentConfig.maxHistoryChars,
-                    maxRounds = currentConfig.maxAgentRounds
-                ).collect { snapshot ->
-                    tracker.latestSnapshot = snapshot
-                    if (snapshot.content != lastParsedContent) {
-                        cachedBlocks = withContext(Dispatchers.Default) {
-                            IncrementalMarkdownParser.parse(snapshot.content)
-                        }
-                        lastParsedContent = snapshot.content
+        val previousJob = generationJob
+        generationJob = null
+
+        generationJob = viewModelScope.launch {
+            if (previousJob != null && previousJob.isActive) {
+                previousJob.cancel()
+                previousJob.join()
+            }
+
+            val allMessages = withContext(Dispatchers.IO) {
+                chatDao.getMessagesOnce(convId)
+            }
+            val priorHistory = if (targetUser.parentId == null) {
+                emptyList()
+            } else {
+                ConversationTree.resolveActivePath(allMessages, targetUser.parentId).messages
+            }
+
+            val existingConversation = conversations.value.firstOrNull { it.id == convId }
+            val title = existingConversation?.title ?: buildConversationTitle(targetUser.content)
+            val createdAt = existingConversation?.createdAt ?: targetUser.createdAt
+            val now = System.currentTimeMillis()
+
+            withContext(Dispatchers.IO) {
+                chatDao.updateActiveLeaf(convId, targetUser.id, now)
+            }
+
+            runGenerationLoop(
+                convId = convId,
+                title = title,
+                createdAt = createdAt,
+                replyParentId = targetUser.id,
+                priorHistory = priorHistory,
+                prompt = targetUser.content,
+                resolved = resolved,
+                agentEnabledOverride = null
+            )
+        }
+    }
+
+    fun prepareBranchFromAssistant(assistantMessageId: String, turnNumber: Int) {
+        _composeDraft.value = ComposeDraftContext(
+            prefillText = "",
+            parentMessageId = assistantMessageId,
+            isBranching = true,
+            bannerLabel = "从第 ${turnNumber} 轮分支"
+        )
+    }
+
+    fun prepareEditUserMessage(userMessage: MessageEntity) {
+        _composeDraft.value = ComposeDraftContext(
+            prefillText = userMessage.content,
+            parentMessageId = userMessage.parentId,
+            isBranching = true,
+            bannerLabel = "改写提问 · 生成新分支"
+        )
+    }
+
+    fun prepareComposeDraft(prefillText: String = "", bannerLabel: String? = null) {
+        _composeDraft.value = ComposeDraftContext(
+            prefillText = prefillText,
+            parentMessageId = null,
+            isBranching = false,
+            bannerLabel = bannerLabel
+        )
+    }
+
+    fun clearComposeDraft() {
+        _composeDraft.value = ComposeDraftContext()
+    }
+
+    fun switchBranch(branchNodeId: String, delta: Int) {
+        val convId = _activeConversationId.value ?: return
+        stopGeneration()
+        val allMessages = allConversationMessages.value
+        val targetLeafId = ConversationTree.resolveSiblingTargetLeaf(allMessages, branchNodeId, delta)
+            ?: return
+        val keepUpdatedAt = conversations.value.firstOrNull { it.id == convId }?.updatedAt
+            ?: System.currentTimeMillis()
+        _chatBanner.value = null
+        viewModelScope.launch(Dispatchers.IO) {
+            chatDao.updateActiveLeaf(convId, targetLeafId, keepUpdatedAt)
+        }
+    }
+
+    private suspend fun runGenerationLoop(
+        convId: String,
+        title: String,
+        createdAt: Long,
+        replyParentId: String,
+        priorHistory: List<MessageEntity>,
+        prompt: String,
+        resolved: ResolvedModel,
+        agentEnabledOverride: Boolean?
+    ) {
+        val currentConfig = configFlow.value
+        val tracker = ActiveTurnTracker(
+            conversationId = convId,
+            conversationTitle = title,
+            conversationCreatedAt = createdAt,
+            replyParentId = replyParentId
+        )
+        activeTracker = tracker
+
+        _liveTurnState.value = LiveTurnUiState(
+            conversationId = convId,
+            isGenerating = true,
+            reasoning = "",
+            toolCalls = emptyList(),
+            content = "",
+            contentBlocks = emptyList()
+        )
+
+        var lastParsedContent = ""
+        var cachedBlocks: List<RenderBlock> = emptyList()
+
+        try {
+            agentEngine.runTurn(
+                model = resolved,
+                history = priorHistory,
+                userMessage = prompt,
+                agentEnabled = agentEnabledOverride ?: currentConfig.agentEnabled,
+                toolToggles = currentConfig.toolToggles,
+                proxyConfig = currentConfig.proxyConfig,
+                maxHistoryMessages = currentConfig.maxHistoryMessages,
+                maxHistoryChars = currentConfig.maxHistoryChars,
+                maxRounds = currentConfig.maxAgentRounds
+            ).collect { snapshot ->
+                tracker.latestSnapshot = snapshot
+                if (snapshot.content != lastParsedContent) {
+                    cachedBlocks = withContext(Dispatchers.Default) {
+                        IncrementalMarkdownParser.parse(snapshot.content)
                     }
+                    lastParsedContent = snapshot.content
+                }
 
-                    if (snapshot.isStreaming) {
-                        _liveTurnState.value = LiveTurnUiState(
-                            conversationId = convId,
-                            isGenerating = true,
-                            reasoning = snapshot.reasoning,
-                            toolCalls = snapshot.toolCalls,
-                            content = snapshot.content,
-                            contentBlocks = cachedBlocks,
-                            notice = snapshot.notice,
-                            error = snapshot.error
+                if (snapshot.isStreaming) {
+                    _liveTurnState.value = LiveTurnUiState(
+                        conversationId = convId,
+                        isGenerating = true,
+                        reasoning = snapshot.reasoning,
+                        toolCalls = snapshot.toolCalls,
+                        content = snapshot.content,
+                        contentBlocks = cachedBlocks,
+                        notice = snapshot.notice,
+                        error = snapshot.error
+                    )
+                } else {
+                    val isErrorTurn = !snapshot.error.isNullOrBlank()
+                    persistTurnResultIfNeeded(
+                        tracker = tracker,
+                        snapshot = snapshot,
+                        isPartial = isErrorTurn
+                    )
+                    if (_liveTurnState.value?.conversationId == convId) {
+                        _liveTurnState.value = null
+                    }
+                    when {
+                        isErrorTurn -> _chatBanner.value = StatusBanner(
+                            message = snapshot.error!!,
+                            isError = true
                         )
-                    } else {
-                        val isErrorTurn = !snapshot.error.isNullOrBlank()
-                        persistTurnResultIfNeeded(
-                            tracker = tracker,
-                            snapshot = snapshot,
-                            isPartial = isErrorTurn
+                        !snapshot.notice.isNullOrBlank() -> _chatBanner.value = StatusBanner(
+                            message = snapshot.notice,
+                            isError = false
                         )
-                        if (_liveTurnState.value?.conversationId == convId) {
-                            _liveTurnState.value = null
-                        }
-                        when {
-                            isErrorTurn -> _chatBanner.value = StatusBanner(
-                                message = snapshot.error!!,
-                                isError = true
-                            )
-                            !snapshot.notice.isNullOrBlank() -> _chatBanner.value = StatusBanner(
-                                message = snapshot.notice,
-                                isError = false
-                            )
-                        }
                     }
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                val errMsg = e.message?.takeIf { it.isNotBlank() } ?: "生成失败"
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val errMsg = e.message?.takeIf { it.isNotBlank() } ?: "生成失败"
+            persistTurnResultIfNeeded(
+                tracker = tracker,
+                snapshot = tracker.latestSnapshot,
+                isPartial = true
+            )
+            if (_liveTurnState.value?.conversationId == convId) {
+                _liveTurnState.value = null
+            }
+            _chatBanner.value = StatusBanner(message = errMsg, isError = true)
+        } finally {
+            withContext(NonCancellable) {
                 persistTurnResultIfNeeded(
                     tracker = tracker,
                     snapshot = tracker.latestSnapshot,
                     isPartial = true
                 )
+                if (activeTracker === tracker) {
+                    activeTracker = null
+                }
                 if (_liveTurnState.value?.conversationId == convId) {
                     _liveTurnState.value = null
-                }
-                _chatBanner.value = StatusBanner(message = errMsg, isError = true)
-            } finally {
-                withContext(NonCancellable) {
-                    persistTurnResultIfNeeded(
-                        tracker = tracker,
-                        snapshot = tracker.latestSnapshot,
-                        isPartial = true
-                    )
-                    if (activeTracker === tracker) {
-                        activeTracker = null
-                    }
-                    if (_liveTurnState.value?.conversationId == convId) {
-                        _liveTurnState.value = null
-                    }
                 }
             }
         }
@@ -473,34 +660,41 @@ class MainViewModel(
             // Persist tool call trace in a `role = "tool"` metadata record so
             // ContextWindowBuilder strips prior-turn tool payloads while keeping
             // the final `assistant` message intact in multi-turn history.
+            var newLeafId = tracker.replyParentId
             val toolJson = ToolTraceCodec.encode(normalizedTools)
             if (toolJson != null) {
+                val toolMsgId = UUID.randomUUID().toString()
                 chatDao.insertMessage(
                     MessageEntity(
-                        id = UUID.randomUUID().toString(),
+                        id = toolMsgId,
                         conversationId = tracker.conversationId,
                         role = ContextWindowBuilder.ROLE_TOOL,
                         content = "",
                         toolCallsJson = toolJson,
                         isPartial = isPartial,
-                        createdAt = baseTime
+                        createdAt = baseTime,
+                        parentId = tracker.replyParentId
                     )
                 )
+                newLeafId = toolMsgId
             }
 
             if (hasContent || hasReasoning) {
+                val assistantMsgId = UUID.randomUUID().toString()
                 chatDao.insertMessage(
                     MessageEntity(
-                        id = UUID.randomUUID().toString(),
+                        id = assistantMsgId,
                         conversationId = tracker.conversationId,
                         role = ContextWindowBuilder.ROLE_ASSISTANT,
                         content = snapshot.content,
                         reasoning = snapshot.reasoning,
                         toolCallsJson = null,
                         isPartial = isPartial,
-                        createdAt = baseTime + 1L
+                        createdAt = baseTime + 1L,
+                        parentId = newLeafId
                     )
                 )
+                newLeafId = assistantMsgId
             }
 
             chatDao.upsertConversation(
@@ -508,7 +702,8 @@ class MainViewModel(
                     id = tracker.conversationId,
                     title = tracker.conversationTitle,
                     createdAt = tracker.conversationCreatedAt,
-                    updatedAt = baseTime + 1L
+                    updatedAt = baseTime + 1L,
+                    activeLeafId = newLeafId
                 )
             )
         }

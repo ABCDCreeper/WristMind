@@ -37,6 +37,7 @@ import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
 import com.wristmind.app.R
 import com.wristmind.app.agent.ToolCallTrace
+import com.wristmind.app.data.chat.BranchInfo
 import com.wristmind.app.data.chat.ContextWindowBuilder
 import com.wristmind.app.data.db.MessageEntity
 import com.wristmind.app.ui.MainViewModel
@@ -96,15 +97,19 @@ fun ChatScreen(
     onNavigateHistory: () -> Unit,
     onNewChat: () -> Unit,
     onNavigateSettings: () -> Unit,
-    onNavigateLanConfig: () -> Unit
+    onNavigateLanConfig: () -> Unit,
+    onBranchToInput: () -> Unit
 ) {
     val activeModel by viewModel.activeModel.collectAsStateWithLifecycle()
     val config by viewModel.configFlow.collectAsStateWithLifecycle()
     val persistedMessages by viewModel.persistedMessages.collectAsStateWithLifecycle()
+    val activeBranchMap by viewModel.activeBranchMap.collectAsStateWithLifecycle()
     val liveTurnState by viewModel.liveTurnState.collectAsStateWithLifecycle()
     val activeConversationId by viewModel.activeConversationId.collectAsStateWithLifecycle()
     val chatBanner by viewModel.chatBanner.collectAsStateWithLifecycle()
     val isGenerating by viewModel.isGenerating.collectAsStateWithLifecycle()
+    var expandedUserActionsId by remember(activeConversationId) { mutableStateOf<String?>(null) }
+    val haptic = rememberWatchHaptic()
 
     val renderedPersisted = remember(persistedMessages) {
         persistedMessages.map { entity ->
@@ -284,11 +289,63 @@ fun ChatScreen(
             }
         }
 
-        for (itemData in renderedPersisted) {
+        var userTurnNumber = 0
+        for ((itemIndex, itemData) in renderedPersisted.withIndex()) {
             when (itemData) {
                 is PersistedRenderItem.User -> {
-                    item(key = "msg:${itemData.entity.id}") {
-                        UserMessageBubble(text = itemData.entity.content)
+                    userTurnNumber++
+                    val entity = itemData.entity
+                    val branchInfo = activeBranchMap[entity.id]
+                    val isLastPersisted = itemIndex == renderedPersisted.lastIndex
+                    val showEdit = expandedUserActionsId == entity.id
+                    item(key = "msg:${entity.id}") {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            UserMessageBubble(
+                                text = entity.content,
+                                modifier = Modifier.clickable {
+                                    haptic(WatchHaptic.TAP)
+                                    expandedUserActionsId = if (showEdit) null else entity.id
+                                }
+                            )
+                            if (branchInfo != null || showEdit || (isLastPersisted && !isGenerating)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (branchInfo != null) {
+                                        BranchSwitcherChip(
+                                            info = branchInfo,
+                                            enabled = !isGenerating,
+                                            onPrev = { viewModel.switchBranch(branchInfo.branchNodeId, -1) },
+                                            onNext = { viewModel.switchBranch(branchInfo.branchNodeId, +1) }
+                                        )
+                                    }
+                                    if (showEdit && !isGenerating) {
+                                        CompactMessageActionChip(
+                                            label = stringResource(R.string.action_edit_prompt),
+                                            onClick = {
+                                                expandedUserActionsId = null
+                                                viewModel.prepareEditUserMessage(entity)
+                                                onBranchToInput()
+                                            }
+                                        )
+                                    }
+                                    if (isLastPersisted && !isGenerating) {
+                                        CompactMessageActionChip(
+                                            label = stringResource(R.string.action_retry),
+                                            onClick = {
+                                                expandedUserActionsId = null
+                                                viewModel.retryFromMessage(entity.id)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -306,6 +363,8 @@ fun ChatScreen(
 
                 is PersistedRenderItem.Assistant -> {
                     val entity = itemData.entity
+                    val turnNo = userTurnNumber.coerceAtLeast(1)
+                    val branchInfo = activeBranchMap[entity.id]
                     if (entity.reasoning.isNotBlank()) {
                         item(key = "msg:${entity.id}:thinking") {
                             ThinkingCard(
@@ -325,6 +384,47 @@ fun ChatScreen(
                     if (entity.isPartial) {
                         item(key = "msg:${entity.id}:partial") {
                             PartialResponseBadge()
+                        }
+                    }
+                    if (!isGenerating) {
+                        item(key = "msg:${entity.id}:actions") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 2.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.Start),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CompactMessageActionChip(
+                                        label = stringResource(R.string.action_retry),
+                                        onClick = { viewModel.retryFromMessage(entity.id) }
+                                    )
+                                    CompactMessageActionChip(
+                                        label = stringResource(R.string.action_branch),
+                                        onClick = {
+                                            viewModel.prepareBranchFromAssistant(entity.id, turnNo)
+                                            onBranchToInput()
+                                        }
+                                    )
+                                }
+                                if (branchInfo != null) {
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        BranchSwitcherChip(
+                                            info = branchInfo,
+                                            enabled = true,
+                                            onPrev = { viewModel.switchBranch(branchInfo.branchNodeId, -1) },
+                                            onNext = { viewModel.switchBranch(branchInfo.branchNodeId, +1) }
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -726,5 +826,95 @@ private fun ModelStatusPill(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+@Composable
+private fun CompactMessageActionChip(
+    label: String,
+    highlight: Boolean = false,
+    onClick: () -> Unit
+) {
+    val haptic = rememberWatchHaptic()
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(
+                if (highlight) WristMindColors.AccentContainer else WristMindColors.SurfaceLow
+            )
+            .clickable {
+                haptic(WatchHaptic.TAP)
+                onClick()
+            }
+            .padding(horizontal = 9.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyExtraSmall,
+            fontWeight = FontWeight.Medium,
+            color = if (highlight) WristMindColors.AccentBright else WristMindColors.TextSecondary,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun BranchSwitcherChip(
+    info: BranchInfo,
+    enabled: Boolean,
+    onPrev: () -> Unit,
+    onNext: () -> Unit
+) {
+    val haptic = rememberWatchHaptic()
+    Row(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(WristMindColors.Surface)
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .clickable(enabled = enabled) {
+                    haptic(WatchHaptic.TAP)
+                    onPrev()
+                }
+                .padding(horizontal = 8.dp, vertical = 3.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "‹",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = if (enabled) WristMindColors.AccentBright else WristMindColors.TextTertiary
+            )
+        }
+        Text(
+            text = "${info.index + 1}/${info.count}",
+            style = MaterialTheme.typography.bodyExtraSmall,
+            fontWeight = FontWeight.Medium,
+            color = WristMindColors.TextPrimary,
+            maxLines = 1
+        )
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .clickable(enabled = enabled) {
+                    haptic(WatchHaptic.TAP)
+                    onNext()
+                }
+                .padding(horizontal = 8.dp, vertical = 3.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "›",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = if (enabled) WristMindColors.AccentBright else WristMindColors.TextTertiary
+            )
+        }
     }
 }

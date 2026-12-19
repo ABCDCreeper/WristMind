@@ -26,6 +26,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -69,11 +70,13 @@ fun ComposeInputScreen(
     onSubmitted: () -> Unit
 ) {
     val config by viewModel.configFlow.collectAsStateWithLifecycle()
+    val composeDraft by viewModel.composeDraft.collectAsStateWithLifecycle()
     val isRound = isRoundWatch()
     val horizontalPadding = watchHorizontalPadding(isRound)
 
-    var text by rememberSaveable { mutableStateOf("") }
+    var text by rememberSaveable { mutableStateOf(composeDraft.prefillText) }
     var agentEnabled by rememberSaveable { mutableStateOf(config.agentEnabled) }
+    var didSubmit by remember { mutableStateOf(false) }
 
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -82,9 +85,24 @@ fun ComposeInputScreen(
     val isImeVisible = WindowInsets.ime.getBottom(density) > 0
     val haptic = rememberWatchHaptic()
 
+    LaunchedEffect(composeDraft.prefillText, composeDraft.bannerLabel, composeDraft.isBranching) {
+        if (composeDraft.prefillText.isNotEmpty()) {
+            text = composeDraft.prefillText
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            if (!didSubmit) {
+                viewModel.clearComposeDraft()
+            }
+        }
+    }
+
     fun submitCurrentText() {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
+        didSubmit = true
         keyboardController?.hide()
         viewModel.sendMessage(rawPrompt = trimmed, agentEnabledOverride = agentEnabled)
         onSubmitted()
@@ -130,6 +148,37 @@ fun ComposeInputScreen(
                     ),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                if (composeDraft.bannerLabel != null) {
+                    Row(
+                        modifier = Modifier
+                            .padding(horizontal = horizontalPadding)
+                            .clip(CircleShape)
+                            .background(WristMindColors.AccentContainer)
+                            .clickable {
+                                haptic(WatchHaptic.TAP)
+                                viewModel.clearComposeDraft()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = composeDraft.bannerLabel!!,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = WristMindColors.AccentBright,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Text(
+                            text = "✕",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = WristMindColors.TextSecondary
+                        )
+                    }
+                }
+
                 if (config.quickPrompts.isNotEmpty()) {
                     LazyRow(
                         modifier = Modifier.fillMaxWidth(),
