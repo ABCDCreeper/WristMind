@@ -2,6 +2,11 @@
 
 WristMind 是一款面向智能手表的独立端侧 AI 助手与轻量 Agent（Zero-GMS），同时适配 **Samsung Galaxy Watch 6（One UI 8 / Wear OS 6，圆形屏幕）** 与 **OPPO Watch 4 Pro（ColorOS Watch 3.0，矩形屏幕）**。
 
+## 下载安装
+
+- **微思应用商店（推荐手表直接下载）**：https://apk.wysteam.cn/app/?id=3143
+- **GitHub Releases（自动测试构建的签名 Release APK）**：https://github.com/ABCDCreeper/WristMind/releases/latest
+
 ## 核心特性
 
 - **零 GMS 依赖，独立 Wi-Fi 运行**：兼容 Wear OS 与 ColorOS Watch 双端自适应布局（圆屏 / 方屏 + 表冠旋转滚动 + 原生震动反馈）。
@@ -39,6 +44,12 @@ WristMind 是一款面向智能手表的独立端侧 AI 助手与轻量 Agent（
 - Release APK（已启用 R8 混淆与资源压缩）：
   - 若根目录配置了 `keystore.properties`（字段：`storeFile`、`storePassword`、`keyAlias`、`keyPassword`），自动输出已签名 `app/build/outputs/apk/release/app-release.apk`。
   - 否则输出未签名 `app/build/outputs/apk/release/app-release-unsigned.apk`。
+
+### GitHub Actions 自动测试与发布
+
+- 推送到 `main` 分支（或手动触发 `workflow_dispatch`）时，会先运行 `./gradlew testDebugUnitTest`；测试通过后自动构建 Release APK 并发布以 `v<versionName>` 命名的 GitHub Release。
+- 面向 `main` 的 Pull Request 会自动运行单元测试。
+- 在仓库 Secrets 中配置 `KEYSTORE_BASE64`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD` 后会自动签名 Release APK（Fork 仓库未配置时会回退为构建未签名 APK）。
 
 ---
 
