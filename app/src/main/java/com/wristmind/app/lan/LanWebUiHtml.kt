@@ -314,6 +314,37 @@ textarea {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
 }
+.model-picker {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px;
+  margin-top: 10px;
+}
+.model-picker-list {
+  max-height: 240px;
+  overflow-y: auto;
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.model-picker-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: #0d121b;
+  border: 1px solid var(--border);
+  font-size: 13px;
+}
+.model-picker-item code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  word-break: break-all;
+}
 </style>
 </head>
 <body>
@@ -563,6 +594,7 @@ textarea {
   var authToken = "";
   var configState = null;
   var testResults = {};
+  var fetchedModelsByProvider = {};
 
   function byId(id) { return document.getElementById(id); }
 
@@ -677,6 +709,15 @@ textarea {
 
       var headBtns = document.createElement("div");
       headBtns.className = "row";
+      var fetchModelsBtn = document.createElement("button");
+      fetchModelsBtn.type = "button";
+      fetchModelsBtn.className = "btn btn-sm btn-ok";
+      var pickerState = fetchedModelsByProvider[provider.id];
+      fetchModelsBtn.disabled = Boolean(pickerState && pickerState.loading);
+      fetchModelsBtn.textContent = (pickerState && pickerState.loading) ? "获取中..." : "获取模型列表";
+      fetchModelsBtn.onclick = function () {
+        fetchProviderModels(provider);
+      };
       var addModelBtn = document.createElement("button");
       addModelBtn.type = "button";
       addModelBtn.className = "btn btn-sm btn-primary";
@@ -713,6 +754,7 @@ textarea {
         updateActiveSummary();
       };
 
+      headBtns.appendChild(fetchModelsBtn);
       headBtns.appendChild(addModelBtn);
       headBtns.appendChild(delProvBtn);
       head.appendChild(titleWrap);
@@ -763,6 +805,10 @@ textarea {
       fieldsGrid.appendChild(keyField);
 
       card.appendChild(fieldsGrid);
+
+      if (pickerState) {
+        card.appendChild(renderModelPickerCard(provider, pickerState));
+      }
 
       var models = provider.models || [];
       models.forEach(function (model, mIdx) {
@@ -980,6 +1026,240 @@ textarea {
       };
       renderProviders();
     });
+  }
+
+  function fetchProviderModels(provider) {
+    syncNonListFieldsToState();
+    fetchedModelsByProvider[provider.id] = {
+      loading: true,
+      error: "",
+      message: "正在从 API 源获取模型列表...",
+      models: [],
+      filter: "",
+      selectedMap: {}
+    };
+    renderProviders();
+    apiFetch("/api/fetch-models", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        providerId: provider.id,
+        provider: provider,
+        baseUrl: provider.baseUrl,
+        apiKey: provider.apiKey,
+        proxyConfig: configState.proxyConfig
+      })
+    }).then(function (resp) {
+      if (resp.status === 401) {
+        handleUnauthorized();
+        throw new Error("登录状态已过期，请重新输入 PIN");
+      }
+      return resp.json();
+    }).then(function (data) {
+      if (data && data.ok) {
+        var list = Array.isArray(data.models) ? data.models : [];
+        fetchedModelsByProvider[provider.id] = {
+          loading: false,
+          error: "",
+          message: (data.message || ("已获取 " + list.length + " 个模型")) + (data.latencyMs ? (" · " + data.latencyMs + " ms") : ""),
+          models: list,
+          filter: "",
+          selectedMap: {}
+        };
+      } else {
+        fetchedModelsByProvider[provider.id] = {
+          loading: false,
+          error: (data && data.message) ? data.message : "获取模型列表失败",
+          message: "",
+          models: [],
+          filter: "",
+          selectedMap: {}
+        };
+      }
+      renderProviders();
+    }).catch(function (err) {
+      fetchedModelsByProvider[provider.id] = {
+        loading: false,
+        error: err.message || "请求失败",
+        message: "",
+        models: [],
+        filter: "",
+        selectedMap: {}
+      };
+      renderProviders();
+    });
+  }
+
+  function renderModelPickerCard(provider, state) {
+    var box = document.createElement("div");
+    box.className = "model-picker";
+
+    var top = document.createElement("div");
+    top.className = "row-between";
+    var status = document.createElement("div");
+    if (state.error) {
+      status.className = "test-msg test-err";
+      status.textContent = state.error;
+    } else {
+      status.className = state.loading ? "muted" : "test-msg test-ok";
+      status.textContent = state.message || "已获取模型列表";
+    }
+    var closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "btn btn-sm";
+    closeBtn.textContent = "关闭";
+    closeBtn.onclick = function () {
+      delete fetchedModelsByProvider[provider.id];
+      renderProviders();
+    };
+    top.appendChild(status);
+    top.appendChild(closeBtn);
+    box.appendChild(top);
+
+    if (state.loading || state.error || !state.models || state.models.length === 0) {
+      return box;
+    }
+
+    var existingSet = {};
+    (provider.models || []).forEach(function (m) {
+      if (m.modelId) existingSet[m.modelId] = true;
+    });
+
+    var filterInput = document.createElement("input");
+    filterInput.type = "text";
+    filterInput.value = state.filter || "";
+    filterInput.placeholder = "筛选模型 ID，例如 qwen / deepseek / gpt";
+    filterInput.style.marginTop = "8px";
+
+    var actions = document.createElement("div");
+    actions.className = "row";
+    actions.style.marginTop = "8px";
+
+    var selectVisibleBtn = document.createElement("button");
+    selectVisibleBtn.type = "button";
+    selectVisibleBtn.className = "btn btn-sm";
+    selectVisibleBtn.textContent = "全选当前";
+
+    var clearSelBtn = document.createElement("button");
+    clearSelBtn.type = "button";
+    clearSelBtn.className = "btn btn-sm";
+    clearSelBtn.textContent = "清空选择";
+
+    var addSelectedBtn = document.createElement("button");
+    addSelectedBtn.type = "button";
+    addSelectedBtn.className = "btn btn-sm btn-primary";
+
+    actions.appendChild(selectVisibleBtn);
+    actions.appendChild(clearSelBtn);
+    actions.appendChild(addSelectedBtn);
+
+    var listWrap = document.createElement("div");
+    listWrap.className = "model-picker-list";
+
+    function getSelectedIds() {
+      return Object.keys(state.selectedMap).filter(function (k) {
+        return state.selectedMap[k] && !existingSet[k];
+      });
+    }
+
+    function getVisibleModels() {
+      var kw = String(state.filter || "").trim().toLowerCase();
+      return state.models.filter(function (id) {
+        return !kw || id.toLowerCase().indexOf(kw) !== -1;
+      });
+    }
+
+    function updateAddButton() {
+      var count = getSelectedIds().length;
+      addSelectedBtn.textContent = "添加选中 (" + count + ")";
+      addSelectedBtn.disabled = count === 0;
+    }
+
+    function renderItems() {
+      listWrap.innerHTML = "";
+      var visible = getVisibleModels();
+      if (visible.length === 0) {
+        var empty = document.createElement("div");
+        empty.className = "muted";
+        empty.textContent = "没有匹配的模型";
+        listWrap.appendChild(empty);
+        updateAddButton();
+        return;
+      }
+      visible.forEach(function (mid) {
+        var isExisting = Boolean(existingSet[mid]);
+        var row = document.createElement("label");
+        row.className = "model-picker-item";
+        var left = document.createElement("span");
+        left.className = "check-row";
+        var cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.disabled = isExisting;
+        cb.checked = isExisting || Boolean(state.selectedMap[mid]);
+        cb.onchange = function () {
+          state.selectedMap[mid] = cb.checked;
+          updateAddButton();
+        };
+        var code = document.createElement("code");
+        code.textContent = mid;
+        left.appendChild(cb);
+        left.appendChild(code);
+        row.appendChild(left);
+        if (isExisting) {
+          var badge = document.createElement("span");
+          badge.className = "badge badge-active";
+          badge.textContent = "已添加";
+          row.appendChild(badge);
+        }
+        listWrap.appendChild(row);
+      });
+      updateAddButton();
+    }
+
+    filterInput.oninput = function () {
+      state.filter = filterInput.value;
+      renderItems();
+    };
+    selectVisibleBtn.onclick = function () {
+      getVisibleModels().forEach(function (mid) {
+        if (!existingSet[mid]) state.selectedMap[mid] = true;
+      });
+      renderItems();
+    };
+    clearSelBtn.onclick = function () {
+      state.selectedMap = {};
+      renderItems();
+    };
+    addSelectedBtn.onclick = function () {
+      var ids = getSelectedIds();
+      if (ids.length === 0) return;
+      ids.forEach(function (mid) {
+        var m = {
+          id: makeId("m"),
+          displayName: mid,
+          modelId: mid,
+          supportsTools: true,
+          temperature: 0.7,
+          maxTokens: 2048,
+          systemPromptOverride: null
+        };
+        provider.models.push(m);
+        if (!configState.activeProviderId || !configState.activeModelId) {
+          configState.activeProviderId = provider.id;
+          configState.activeModelId = m.id;
+        }
+      });
+      state.selectedMap = {};
+      renderProviders();
+      updateActiveSummary();
+      showToast("已添加 " + ids.length + " 个模型，请点击顶部“保存到手表”生效", "ok");
+    };
+
+    box.appendChild(filterInput);
+    box.appendChild(actions);
+    box.appendChild(listWrap);
+    renderItems();
+    return box;
   }
 
   function renderQuickPrompts() {

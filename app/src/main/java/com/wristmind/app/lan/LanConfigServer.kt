@@ -10,6 +10,7 @@ import com.wristmind.app.data.config.ResolvedModel
 import com.wristmind.app.network.OkHttpFactory
 import com.wristmind.app.network.OpenAiProtocol
 import com.wristmind.app.network.normalizeChatCompletionsUrl
+import com.wristmind.app.network.normalizeModelsUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +26,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -62,6 +64,14 @@ data class TestModelResult(
     val ok: Boolean,
     val latencyMs: Long,
     val message: String
+)
+
+@Serializable
+data class FetchModelsResult(
+    val ok: Boolean,
+    val models: List<String> = emptyList(),
+    val latencyMs: Long = 0L,
+    val message: String = ""
 )
 
 data class LanServerSession(
@@ -102,6 +112,162 @@ private data class TestModelRequest(
     val modelName: String? = null,
     val proxyConfig: ProxyConfig? = null
 )
+
+@Serializable
+private data class FetchModelsRequest(
+    val providerId: String? = null,
+    val provider: ProviderConfig? = null,
+    val baseUrl: String? = null,
+    val apiKey: String? = null,
+    val proxyConfig: ProxyConfig? = null
+)
+
+object OpenAiModelFetcher {
+    private const val MAX_RESPONSE_BYTES = 1_048_576L
+
+    suspend fun fetch(
+        provider: ProviderConfig,
+        proxyConfig: ProxyConfig = ProxyConfig()
+    ): FetchModelsResult = withContext(Dispatchers.IO) {
+        val endpointUrl = normalizeModelsUrl(provider.baseUrl)
+        if (endpointUrl.isEmpty()) {
+            return@withContext FetchModelsResult(
+                ok = false,
+                message = "Base URL 不能为空"
+            )
+        }
+        val hasHttpScheme = endpointUrl.startsWith("http://", ignoreCase = true) ||
+            endpointUrl.startsWith("https://", ignoreCase = true)
+        val parsedHttpUrl = endpointUrl
+            .takeIf { hasHttpScheme && it.none(Char::isWhitespace) }
+            ?.toHttpUrlOrNull()
+            ?: return@withContext FetchModelsResult(
+                ok = false,
+                message = "API Base URL 格式无效"
+            )
+
+        val client = try {
+            OkHttpFactory.pingClientFor(proxyConfig = proxyConfig)
+        } catch (e: IllegalArgumentException) {
+            return@withContext FetchModelsResult(
+                ok = false,
+                message = e.message ?: "HTTP 代理配置无效"
+            )
+        }
+
+        val startNs = System.nanoTime()
+        var activeCall: okhttp3.Call? = null
+        var cancelHandle: kotlinx.coroutines.DisposableHandle? = null
+
+        try {
+            val requestBuilder = Request.Builder()
+                .url(parsedHttpUrl)
+                .header("Accept", "application/json")
+                .get()
+
+            val trimmedKey = provider.apiKey.trim()
+            if (trimmedKey.isNotEmpty()) {
+                requestBuilder.header("Authorization", "Bearer $trimmedKey")
+            }
+
+            val call = client.newCall(requestBuilder.build())
+            activeCall = call
+            cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { call.cancel() }
+
+            call.execute().use { response ->
+                val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs).coerceAtLeast(0L)
+                val bodyText = response.body?.let { body ->
+                    val source = body.source()
+                    val buffer = Buffer()
+                    var total = 0L
+                    while (total < MAX_RESPONSE_BYTES) {
+                        val read = source.read(buffer, minOf(8_192L, MAX_RESPONSE_BYTES - total))
+                        if (read == -1L) break
+                        total += read
+                    }
+                    buffer.readUtf8()
+                }.orEmpty()
+
+                if (!response.isSuccessful) {
+                    return@withContext FetchModelsResult(
+                        ok = false,
+                        latencyMs = elapsedMs,
+                        message = OpenAiProtocol.extractErrorMessage(response.code, bodyText)
+                    )
+                }
+
+                val root = runCatching {
+                    OpenAiProtocol.json.parseToJsonElement(bodyText)
+                }.getOrElse {
+                    return@withContext FetchModelsResult(
+                        ok = false,
+                        latencyMs = elapsedMs,
+                        message = "模型列表响应不是有效 JSON"
+                    )
+                }
+
+                if (root is JsonObject) {
+                    val parsedError = when (val errElem = root["error"]) {
+                        is JsonObject -> errElem["message"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                        is JsonPrimitive -> errElem.contentOrNull?.takeIf { it.isNotBlank() }
+                        else -> null
+                    }
+                    if (parsedError != null) {
+                        return@withContext FetchModelsResult(
+                            ok = false,
+                            latencyMs = elapsedMs,
+                            message = "API 错误: $parsedError"
+                        )
+                    }
+                }
+
+                val itemsArray = when (root) {
+                    is JsonObject -> (root["data"] as? JsonArray) ?: (root["models"] as? JsonArray)
+                    is JsonArray -> root
+                    else -> null
+                } ?: return@withContext FetchModelsResult(
+                    ok = false,
+                    latencyMs = elapsedMs,
+                    message = "未在响应中找到模型列表 (data/models)"
+                )
+
+                val ids = itemsArray.mapNotNull { element ->
+                    when (element) {
+                        is JsonObject -> {
+                            listOf("id", "name", "model").firstNotNullOfOrNull { key ->
+                                (element[key] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                            }
+                        }
+                        is JsonPrimitive -> element.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                        else -> null
+                    }
+                }.distinct().sorted()
+
+                FetchModelsResult(
+                    ok = true,
+                    models = ids,
+                    latencyMs = elapsedMs,
+                    message = if (ids.isEmpty()) "接口成功但未返回模型" else "已获取 ${ids.size} 个模型"
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs).coerceAtLeast(0L)
+            FetchModelsResult(
+                ok = false,
+                latencyMs = elapsedMs,
+                message = e.message?.takeIf { it.isNotBlank() } ?: "获取模型列表失败"
+            )
+        } finally {
+            cancelHandle?.dispose()
+            if (currentCoroutineContext()[Job]?.isCancelled == true) {
+                activeCall?.cancel()
+            }
+        }
+    }
+}
 
 object OpenAiModelTester {
     private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
@@ -248,6 +414,7 @@ object OpenAiModelTester {
 class LanConfigServer(
     private val configRepository: ConfigRepository,
     private val modelTester: suspend (ProviderConfig, ModelConfig, ProxyConfig) -> TestModelResult = OpenAiModelTester::test,
+    private val modelFetcher: suspend (ProviderConfig, ProxyConfig) -> FetchModelsResult = OpenAiModelFetcher::fetch,
     private val idleTimeoutMs: Long = 10 * 60_000L,
     private val onConfigSynced: () -> Unit = {},
     private val onStopped: () -> Unit = {}
@@ -564,6 +731,10 @@ class LanConfigServer(
                 handleTestModel(bodyText, output)
             }
 
+            path == "/api/fetch-models" && method == "POST" -> {
+                handleFetchModels(bodyText, output)
+            }
+
             path == "/api/export" && method == "GET" -> {
                 val includeSecrets = queryParams["includeSecrets"]?.equals("true", ignoreCase = true) == true
                 val exported = configRepository.exportJson(includeSecrets)
@@ -699,6 +870,52 @@ class LanConfigServer(
 
         val result = modelTester(resolvedProvider, candidateModel, resolvedProxy)
         writeJsonResponse(output, 200, "OK", json.encodeToString(TestModelResult.serializer(), result))
+    }
+
+    private suspend fun handleFetchModels(bodyText: String, output: OutputStream) {
+        val req = runCatching {
+            json.decodeFromString(FetchModelsRequest.serializer(), bodyText)
+        }.getOrElse {
+            writeJsonError(output, 400, "Bad Request", "获取模型请求 JSON 格式无效")
+            return
+        }
+
+        val storedConfig = configRepository.configFlow.value
+        val targetProviderId = req.provider?.id ?: req.providerId
+        val storedProvider = targetProviderId?.let { id ->
+            storedConfig.providers.firstOrNull { it.id == id }
+        }
+
+        val baseProvider = req.provider ?: storedProvider ?: run {
+            if (!req.baseUrl.isNullOrBlank()) {
+                ProviderConfig(
+                    id = targetProviderId ?: "fetch-provider",
+                    name = "Fetch",
+                    baseUrl = req.baseUrl,
+                    apiKey = req.apiKey.orEmpty(),
+                    models = emptyList()
+                )
+            } else {
+                val res = FetchModelsResult(ok = false, message = "未找到对应的服务商配置")
+                writeJsonResponse(output, 404, "Not Found", json.encodeToString(FetchModelsResult.serializer(), res))
+                return
+            }
+        }
+
+        val rawApiKey = req.apiKey ?: baseProvider.apiKey
+        val resolvedApiKey = resolveSecretAgainstStored(rawApiKey, storedProvider?.apiKey)
+        val resolvedProvider = baseProvider.copy(
+            baseUrl = req.baseUrl ?: baseProvider.baseUrl,
+            apiKey = resolvedApiKey
+        )
+
+        val rawProxy = req.proxyConfig ?: storedConfig.proxyConfig
+        val resolvedProxy = rawProxy.copy(
+            password = resolveSecretAgainstStored(rawProxy.password, storedConfig.proxyConfig.password)
+        )
+
+        val result = modelFetcher(resolvedProvider, resolvedProxy)
+        writeJsonResponse(output, 200, "OK", json.encodeToString(FetchModelsResult.serializer(), result))
     }
 
     private fun resolveSecretAgainstStored(incoming: String, stored: String?): String {

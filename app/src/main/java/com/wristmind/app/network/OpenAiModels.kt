@@ -59,6 +59,54 @@ fun normalizeChatCompletionsUrl(baseUrl: String): String {
     }
 }
 
+/**
+ * Normalizes a user-configured OpenAI-compatible base URL into a `/models` endpoint URL.
+ */
+fun normalizeModelsUrl(baseUrl: String): String {
+    val raw = baseUrl.trim()
+    if (raw.isEmpty()) return ""
+
+    val withScheme = if (raw.contains("://")) {
+        raw
+    } else {
+        val hostPart = extractAuthorityHost(raw).lowercase()
+        val isLocalhost = hostPart == "localhost" ||
+            hostPart == "127.0.0.1" ||
+            hostPart == "::1" ||
+            hostPart.endsWith(".localhost")
+        val scheme = if (isLocalhost) "http://" else "https://"
+        scheme + raw
+    }
+
+    val parsed = withScheme.toHttpUrlOrNull()
+    if (parsed != null) {
+        val normalizedPath = parsed.encodedPath.trimEnd('/')
+        val targetPath = when {
+            normalizedPath.endsWith("/chat/completions") ->
+                normalizedPath.removeSuffix("/chat/completions") + "/models"
+            normalizedPath.endsWith("/models") -> normalizedPath
+            normalizedPath.isEmpty() -> "/v1/models"
+            else -> "$normalizedPath/models"
+        }
+        return if (targetPath == parsed.encodedPath) {
+            parsed.toString()
+        } else {
+            parsed.newBuilder()
+                .encodedPath(targetPath)
+                .build()
+                .toString()
+        }
+    }
+
+    val trimmed = withScheme.trimEnd('/')
+    return when {
+        trimmed.endsWith("/chat/completions") -> trimmed.removeSuffix("/chat/completions") + "/models"
+        trimmed.endsWith("/models") -> trimmed
+        !trimmed.substringAfter("://", "").contains('/') -> "$trimmed/v1/models"
+        else -> "$trimmed/models"
+    }
+}
+
 private fun extractAuthorityHost(raw: String): String {
     val authority = raw.substringBefore('/').substringBefore('?').substringBefore('#')
     val withoutUserInfo = authority.substringAfterLast('@')

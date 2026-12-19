@@ -8,6 +8,7 @@ import com.wristmind.app.data.config.ProxyConfig
 import com.wristmind.app.data.config.SearchConfig
 import com.wristmind.app.data.config.SearchProviderType
 import com.wristmind.app.data.config.SecretCipher
+import com.wristmind.app.network.normalizeModelsUrl
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.boolean
@@ -507,6 +508,123 @@ class LanConfigServerTest {
         } finally {
             mockServer.shutdown()
         }
+    }
+
+    @Test
+    fun normalizeModelsUrl_handlesCommonOpenAiBaseUrlVariants() {
+        assertEquals("https://api.openai.com/v1/models", normalizeModelsUrl("https://api.openai.com"))
+        assertEquals("https://api.openai.com/v1/models", normalizeModelsUrl("https://api.openai.com/v1"))
+        assertEquals("https://api.openai.com/v1/models", normalizeModelsUrl("https://api.openai.com/v1/"))
+        assertEquals("https://api.openai.com/v1/models", normalizeModelsUrl("https://api.openai.com/v1/models"))
+        assertEquals("https://api.openai.com/v1/models", normalizeModelsUrl("https://api.openai.com/v1/chat/completions"))
+        assertEquals("http://localhost:11434/v1/models", normalizeModelsUrl("localhost:11434"))
+        assertEquals("", normalizeModelsUrl("   "))
+    }
+
+    @Test
+    fun openAiModelFetcher_parsesStandardAndAlternateModelListsAndErrors() = runBlocking {
+        val mockServer = MockWebServer()
+        mockServer.start()
+        try {
+            val provider = ProviderConfig(
+                id = "p1",
+                name = "Mock",
+                baseUrl = mockServer.url("/v1").toString(),
+                apiKey = "sk-fetch-secret",
+                models = emptyList()
+            )
+
+            // 1. Standard OpenAI {"data": [{"id": ...}]} with duplicates & unsorted entries
+            mockServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .addHeader("Content-Type", "application/json")
+                    .setBody("""{"object":"list","data":[{"id":"qwen-plus"},{"id":"deepseek-r1"},{"id":"qwen-plus"}]}""")
+            )
+            val standardRes = OpenAiModelFetcher.fetch(provider, ProxyConfig())
+            assertTrue(standardRes.ok)
+            assertEquals(listOf("deepseek-r1", "qwen-plus"), standardRes.models)
+            val req1 = mockServer.takeRequest(2, TimeUnit.SECONDS)
+            assertNotNull(req1)
+            assertEquals("GET", req1!!.method)
+            assertEquals("/v1/models", req1.path)
+            assertEquals("Bearer sk-fetch-secret", req1.getHeader("Authorization"))
+
+            // 2. Alternate {"models": [{"name": ...}, "bare-model"]}
+            mockServer.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .addHeader("Content-Type", "application/json")
+                    .setBody("""{"models":[{"name":"glm-4-flash"},"custom-model"]}""")
+            )
+            val altRes = OpenAiModelFetcher.fetch(provider, ProxyConfig())
+            assertTrue(altRes.ok)
+            assertEquals(listOf("custom-model", "glm-4-flash"), altRes.models)
+            mockServer.takeRequest(2, TimeUnit.SECONDS)
+
+            // 3. HTTP 401 error
+            mockServer.enqueue(
+                MockResponse()
+                    .setResponseCode(401)
+                    .addHeader("Content-Type", "application/json")
+                    .setBody("""{"error":{"message":"Invalid API key"}}""")
+            )
+            val errRes = OpenAiModelFetcher.fetch(provider, ProxyConfig())
+            assertFalse(errRes.ok)
+            assertTrue(errRes.message.contains("Invalid API key"))
+        } finally {
+            mockServer.shutdown()
+        }
+    }
+
+    @Test
+    fun fetchModelsEndpoint_requiresAuthResolvesMaskedKeyAndReturnsModels() {
+        val repo = createRepo()
+        val storedProvider = ProviderConfig(
+            id = "p1",
+            name = "DeepSeek",
+            baseUrl = "https://api.deepseek.com/v1",
+            apiKey = "sk-real-secret-key-9999",
+            models = emptyList()
+        )
+        repo.save(AppConfig.default().copy(providers = listOf(storedProvider)))
+
+        var capturedApiKey = ""
+        val server = LanConfigServer(
+            configRepository = repo,
+            modelFetcher = { provider, _ ->
+                capturedApiKey = provider.apiKey
+                FetchModelsResult(ok = true, models = listOf("deepseek-chat", "deepseek-reasoner"), latencyMs = 42L, message = "已获取 2 个模型")
+            }
+        )
+        activeServer = server
+        val session = server.start(bindAddress = "127.0.0.1", preferredPort = 0, displayIp = "127.0.0.1")
+        val jsonMedia = "application/json; charset=utf-8".toMediaType()
+        val reqBody = """{"providerId":"p1","apiKey":"sk-****9999","baseUrl":"https://api.deepseek.com/v1"}""".toRequestBody(jsonMedia)
+
+        // Unauthorized without token
+        val unauthReq = Request.Builder().url("${session.plainUrl}/api/fetch-models").post(reqBody).build()
+        client.newCall(unauthReq).execute().use { resp ->
+            assertEquals(401, resp.code)
+        }
+
+        // Authorized with PIN -> token
+        val token = session.urlWithToken.substringAfter("token=")
+        val authReq = Request.Builder()
+            .url("${session.plainUrl}/api/fetch-models")
+            .header("X-Auth-Token", token)
+            .post(reqBody)
+            .build()
+        client.newCall(authReq).execute().use { resp ->
+            assertEquals(200, resp.code)
+            val body = json.parseToJsonElement(resp.body!!.string()).jsonObject
+            assertTrue(body["ok"]!!.jsonPrimitive.boolean)
+            assertEquals(
+                listOf("deepseek-chat", "deepseek-reasoner"),
+                body["models"]!!.jsonArray.map { it.jsonPrimitive.content }
+            )
+        }
+        assertEquals("sk-real-secret-key-9999", capturedApiKey)
     }
 
     @Test
