@@ -17,6 +17,7 @@ import com.wristmind.app.ui.screens.ChatScreen
 import com.wristmind.app.ui.screens.ComposeInputScreen
 import com.wristmind.app.ui.screens.HistoryScreen
 import com.wristmind.app.ui.screens.LanConfigScreen
+import com.wristmind.app.ui.screens.ReaderScreen
 import com.wristmind.app.ui.screens.SettingsScreen
 import com.wristmind.app.ui.theme.WristMindColors
 import com.wristmind.app.ui.theme.WristMindTheme
@@ -24,6 +25,7 @@ import com.wristmind.app.ui.theme.WristMindTheme
 object Routes {
     const val CHAT = "chat"
     const val INPUT = "input"
+    const val READER = "reader"
     const val HISTORY = "history"
     const val SETTINGS = "settings"
     const val LAN_CONFIG = "lan_config"
@@ -101,9 +103,19 @@ class MainActivity : ComponentActivity() {
                                 onNavigateLanConfig = {
                                     navController.navigate(Routes.LAN_CONFIG) { launchSingleTop = true }
                                 },
+                                onOpenReader = { messageId ->
+                                    mainViewModel.openReader(messageId)
+                                    navController.navigate(Routes.READER) { launchSingleTop = true }
+                                },
                                 onBranchToInput = {
                                     navController.navigate(Routes.INPUT) { launchSingleTop = true }
                                 }
+                            )
+                        }
+                        composable(Routes.READER) {
+                            ReaderScreen(
+                                viewModel = mainViewModel,
+                                onBack = { navController.popBackStack() }
                             )
                         }
                         composable(Routes.INPUT) {

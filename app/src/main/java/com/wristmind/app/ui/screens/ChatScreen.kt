@@ -98,6 +98,7 @@ fun ChatScreen(
     onNewChat: () -> Unit,
     onNavigateSettings: () -> Unit,
     onNavigateLanConfig: () -> Unit,
+    onOpenReader: (String) -> Unit,
     onBranchToInput: () -> Unit
 ) {
     val activeModel by viewModel.activeModel.collectAsStateWithLifecycle()
@@ -399,6 +400,13 @@ fun ChatScreen(
                                     horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.Start),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    if (entity.content.isNotBlank()) {
+                                        CompactMessageActionChip(
+                                            label = stringResource(R.string.action_read),
+                                            highlight = true,
+                                            onClick = { onOpenReader(entity.id) }
+                                        )
+                                    }
                                     CompactMessageActionChip(
                                         label = stringResource(R.string.action_retry),
                                         onClick = { viewModel.retryFromMessage(entity.id) }

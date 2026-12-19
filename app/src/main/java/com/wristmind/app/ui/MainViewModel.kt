@@ -234,6 +234,16 @@ class MainViewModel(
     private val _composeDraft = MutableStateFlow(ComposeDraftContext())
     val composeDraft: StateFlow<ComposeDraftContext> = _composeDraft.asStateFlow()
 
+    private val _readerMessageId = MutableStateFlow<String?>(null)
+    val readerMessage: StateFlow<MessageEntity?> = combine(
+        persistedMessages,
+        _readerMessageId
+    ) { msgs, id ->
+        if (id == null) null else msgs.firstOrNull { it.id == id }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    private val _isReaderActive = MutableStateFlow(false)
+
     private val _liveTurnState = MutableStateFlow<LiveTurnUiState?>(null)
     val liveTurnState: StateFlow<LiveTurnUiState?> = _liveTurnState.asStateFlow()
 
@@ -252,9 +262,10 @@ class MainViewModel(
 
     val keepScreenOn: StateFlow<Boolean> = combine(
         isGenerating,
-        _lanUiState.map { it.isRunning }
-    ) { generating, lanActive ->
-        generating || lanActive
+        _lanUiState.map { it.isRunning },
+        _isReaderActive
+    ) { generating, lanActive, readerActive ->
+        generating || lanActive || readerActive
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     private var hasInitializedConversationSelection = false
@@ -498,6 +509,14 @@ class MainViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             chatDao.updateActiveLeaf(convId, targetLeafId, keepUpdatedAt)
         }
+    }
+
+    fun openReader(messageId: String) {
+        _readerMessageId.value = messageId
+    }
+
+    fun setReaderActive(active: Boolean) {
+        _isReaderActive.value = active
     }
 
     private suspend fun runGenerationLoop(

@@ -12,6 +12,16 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import kotlin.math.abs
 
+data class TextMetrics(
+    val mode: String,
+    val primaryCount: Int,
+    val cjkChars: Int,
+    val nonWhitespaceChars: Int,
+    val englishWords: Int,
+    val paragraphs: Int,
+    val paragraphCounts: List<Int>
+)
+
 class CountTextTool : AgentTool {
 
     override val name: String = TOOL_NAME
@@ -85,44 +95,23 @@ class CountTextTool : AgentTool {
             return ToolExecutionResult(output = "Parameter 'tolerance' must be >= 0", isError = true)
         }
 
-        val normalized = rawText.replace("\r\n", "\n").replace('\r', '\n')
-        val paragraphs = normalized
-            .split(PARAGRAPH_SPLIT_REGEX)
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-
-        val cjkChars = normalized.count(::isCjkChar)
-        val nonWhitespaceChars = normalized.count { !it.isWhitespace() }
-        val englishWords = ENGLISH_WORD_REGEX.findAll(normalized).count()
-
-        val effectiveMode = when (requestedMode) {
-            MODE_CHINESE -> MODE_CHINESE
-            MODE_ENGLISH -> MODE_ENGLISH
-            else -> if (cjkChars > 0 && cjkChars >= englishWords) MODE_CHINESE else MODE_ENGLISH
-        }
-
-        val primaryCount = if (effectiveMode == MODE_CHINESE) nonWhitespaceChars else englishWords
-        val paragraphCounts = paragraphs.map { paragraph ->
-            if (effectiveMode == MODE_CHINESE) {
-                paragraph.count { !it.isWhitespace() }
-            } else {
-                ENGLISH_WORD_REGEX.findAll(paragraph).count()
-            }
-        }
+        val metrics = analyzeText(rawText, requestedMode)
+        val effectiveMode = metrics.mode
+        val primaryCount = metrics.primaryCount
         val unitLabel = if (effectiveMode == MODE_CHINESE) "字（含标点，不含空白）" else "words"
 
         val payload = buildJsonObject {
             put("mode", effectiveMode)
             put("count", primaryCount)
             put("unit", unitLabel)
-            put("cjk_chars", cjkChars)
-            put("non_whitespace_chars", nonWhitespaceChars)
-            put("english_words", englishWords)
-            put("paragraphs", paragraphs.size)
+            put("cjk_chars", metrics.cjkChars)
+            put("non_whitespace_chars", metrics.nonWhitespaceChars)
+            put("english_words", metrics.englishWords)
+            put("paragraphs", metrics.paragraphs)
             put(
                 "paragraph_counts",
                 buildJsonArray {
-                    paragraphCounts.forEach { add(JsonPrimitive(it)) }
+                    metrics.paragraphCounts.forEach { add(JsonPrimitive(it)) }
                 }
             )
             if (target != null) {
@@ -165,14 +154,11 @@ class CountTextTool : AgentTool {
         return Result.success(value)
     }
 
-    private fun isCjkChar(ch: Char): Boolean =
-        ch in '\u4E00'..'\u9FFF' || ch in '\u3400'..'\u4DBF' || ch in '\uF900'..'\uFAFF'
-
     companion object {
         const val TOOL_NAME = "count_text"
-        private const val MODE_AUTO = "auto"
-        private const val MODE_CHINESE = "chinese"
-        private const val MODE_ENGLISH = "english"
+        const val MODE_AUTO = "auto"
+        const val MODE_CHINESE = "chinese"
+        const val MODE_ENGLISH = "english"
         private val ALLOWED_MODES = setOf(MODE_AUTO, MODE_CHINESE, MODE_ENGLISH)
 
         private const val DEFAULT_CHINESE_TOLERANCE = 30
@@ -184,5 +170,45 @@ class CountTextTool : AgentTool {
 
         private val PARAGRAPH_SPLIT_REGEX = Regex("\\n+")
         private val ENGLISH_WORD_REGEX = Regex("[A-Za-z0-9]+(?:['’\\-][A-Za-z0-9]+)*")
+
+        private fun isCjkChar(ch: Char): Boolean =
+            ch in '\u4E00'..'\u9FFF' || ch in '\u3400'..'\u4DBF' || ch in '\uF900'..'\uFAFF'
+
+        fun analyzeText(rawText: String, requestedMode: String = MODE_AUTO): TextMetrics {
+            val normalized = rawText.replace("\r\n", "\n").replace('\r', '\n')
+            val paragraphs = normalized
+                .split(PARAGRAPH_SPLIT_REGEX)
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+
+            val cjkChars = normalized.count(::isCjkChar)
+            val nonWhitespaceChars = normalized.count { !it.isWhitespace() }
+            val englishWords = ENGLISH_WORD_REGEX.findAll(normalized).count()
+
+            val effectiveMode = when (requestedMode) {
+                MODE_CHINESE -> MODE_CHINESE
+                MODE_ENGLISH -> MODE_ENGLISH
+                else -> if (cjkChars > 0 && cjkChars >= englishWords) MODE_CHINESE else MODE_ENGLISH
+            }
+
+            val primaryCount = if (effectiveMode == MODE_CHINESE) nonWhitespaceChars else englishWords
+            val paragraphCounts = paragraphs.map { paragraph ->
+                if (effectiveMode == MODE_CHINESE) {
+                    paragraph.count { !it.isWhitespace() }
+                } else {
+                    ENGLISH_WORD_REGEX.findAll(paragraph).count()
+                }
+            }
+
+            return TextMetrics(
+                mode = effectiveMode,
+                primaryCount = primaryCount,
+                cjkChars = cjkChars,
+                nonWhitespaceChars = nonWhitespaceChars,
+                englishWords = englishWords,
+                paragraphs = paragraphs.size,
+                paragraphCounts = paragraphCounts
+            )
+        }
     }
 }

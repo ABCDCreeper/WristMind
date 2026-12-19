@@ -659,6 +659,16 @@ class MainViewModelTest {
         assertEquals(listOf("原提问", "原回答"), vm.persistedMessages.value.map { it.content })
     }
 
+    @Test
+    fun readerMode_togglesKeepScreenOn() = runBlocking {
+        val vm = createViewModel()
+        assertFalse(vm.keepScreenOn.value)
+        vm.setReaderActive(true)
+        assertTrue(vm.keepScreenOn.value)
+        vm.setReaderActive(false)
+        assertFalse(vm.keepScreenOn.value)
+    }
+
     private class InMemoryChatDao : ChatDao {
         private val conversationsState = MutableStateFlow<List<ConversationEntity>>(emptyList())
         private val messagesState = MutableStateFlow<List<MessageEntity>>(emptyList())
